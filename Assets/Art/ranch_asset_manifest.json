@@ -1,0 +1,29 @@
+{
+  "source": "/Users/ts/Othre/blender_outputs/sega_lowpoly_ranch_2026-07-11/yukaze_lowpoly_ranch_story.blend",
+  "environment": {
+    "source_mesh_objects": 559,
+    "vertices": 6174,
+    "polygons": 6965,
+    "materials": 38,
+    "bounds_blender": {
+      "min": [
+        -25.1338,
+        -16.25,
+        -3.5
+      ],
+      "max": [
+        25.2837,
+        29.5,
+        12.3972
+      ]
+    }
+  },
+  "resident": {
+    "objects": 23,
+    "root": "ANIMAL_FarmResident_01_Root"
+  },
+  "barn_door": {
+    "objects": 8,
+    "root": "ANIM_BarnDoor_Left"
+  }
+}

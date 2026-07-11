@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+    <meta name="theme-color" content="#18241d">
+    <title>{{{ PRODUCT_NAME }}}</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="TemplateData/style.css">
+  </head>
+  <body>
+    <main class="game-shell">
+      <canvas id="unity-canvas" width="{{{ WIDTH }}}" height="{{{ HEIGHT }}}" tabindex="-1" aria-label="Yukaze Ranch game"></canvas>
+
+      <section id="unity-loading" class="loading" aria-live="polite">
+        <div class="loading__scene" aria-hidden="true">
+          <span class="loading__sun"></span>
+          <span class="loading__barn"></span>
+          <span class="loading__field"></span>
+        </div>
+        <p class="loading__eyebrow">BEFORE SUNSET</p>
+        <h1>YUKAZE RANCH</h1>
+        <p id="unity-loading-label" class="loading__label">牧場を準備しています</p>
+        <div class="loading__track"><span id="unity-progress"></span></div>
+        <p id="unity-progress-label" class="loading__percent">0%</p>
+      </section>
+
+      <button id="fullscreen" class="fullscreen" type="button" title="フルスクリーン" aria-label="フルスクリーン">&#x26F6;</button>
+      <div id="unity-warning" class="warning" role="status"></div>
+    </main>
+
+    <script>
+      const canvas = document.querySelector("#unity-canvas");
+      const loading = document.querySelector("#unity-loading");
+      const progressBar = document.querySelector("#unity-progress");
+      const progressLabel = document.querySelector("#unity-progress-label");
+      const loadingLabel = document.querySelector("#unity-loading-label");
+      const warning = document.querySelector("#unity-warning");
+      const fullscreen = document.querySelector("#fullscreen");
+
+      function showBanner(message, type) {
+        warning.textContent = message;
+        warning.className = `warning warning--${type}`;
+        warning.hidden = false;
+        if (type !== "error") setTimeout(() => { warning.hidden = true; }, 5000);
+      }
+
+      const buildUrl = "Build";
+      const config = {
+        dataUrl: buildUrl + "/{{{ DATA_FILENAME }}}",
+        frameworkUrl: buildUrl + "/{{{ FRAMEWORK_FILENAME }}}",
+        codeUrl: buildUrl + "/{{{ CODE_FILENAME }}}",
+#if MEMORY_FILENAME
+        memoryUrl: buildUrl + "/{{{ MEMORY_FILENAME }}}",
+#endif
+#if SYMBOLS_FILENAME
+        symbolsUrl: buildUrl + "/{{{ SYMBOLS_FILENAME }}}",
+#endif
+        streamingAssetsUrl: "StreamingAssets",
+        companyName: "{{{ COMPANY_NAME }}}",
+        productName: "{{{ PRODUCT_NAME }}}",
+        productVersion: "{{{ PRODUCT_VERSION }}}",
+        showBanner
+      };
+
+      const loader = document.createElement("script");
+      loader.src = buildUrl + "/{{{ LOADER_FILENAME }}}";
+      loader.onload = () => {
+        createUnityInstance(canvas, config, value => {
+          const percent = Math.round(value * 100);
+          progressBar.style.width = `${percent}%`;
+          progressLabel.textContent = `${percent}%`;
+          if (percent > 78) loadingLabel.textContent = "牛たちを牧草地へ呼んでいます";
+          else if (percent > 42) loadingLabel.textContent = "小屋に灯りをつけています";
+        }).then(instance => {
+          loading.classList.add("loading--done");
+          setTimeout(() => loading.remove(), 520);
+          canvas.focus();
+          fullscreen.addEventListener("click", () => instance.SetFullscreen(1));
+        }).catch(error => showBanner(error, "error"));
+      };
+      document.body.appendChild(loader);
+
+      window.addEventListener("keydown", event => {
+        if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(event.code)) {
+          event.preventDefault();
+        }
+      }, { passive: false });
+      canvas.addEventListener("pointerdown", () => canvas.focus());
+    </script>
+  </body>
+</html>

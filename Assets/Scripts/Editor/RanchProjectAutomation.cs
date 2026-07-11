@@ -1,0 +1,950 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.Build.Reporting;
+using UnityEditor.Events;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
+using UnityEngine.UI;
+
+namespace YukazeRanch.Editor
+{
+    public static class RanchProjectAutomation
+    {
+        private const string ScenePath = "Assets/Scenes/YukazeRanch.unity";
+        private const string EnvironmentPath = "Assets/Art/YukazeRanchEnvironment.fbx";
+        private const string ResidentPath = "Assets/Art/YukazeResident.fbx";
+        private const string DoorPath = "Assets/Art/YukazeBarnDoor.fbx";
+        private const string MaterialDirectory = "Assets/Materials";
+        private const string MobilePipelinePath = "Assets/Settings/Mobile_RPAsset.asset";
+        private const string WebGlTemplate = "PROJECT:YukazeRanch";
+        private const string UiFontPath = "Assets/Fonts/KosugiMaru-Regular.ttf";
+        private static Font uiFont;
+
+        [Serializable]
+        private sealed class AutomationReport
+        {
+            public bool ok;
+            public string message;
+            public string scenePath;
+            public string buildPath;
+            public int rendererCount;
+            public int materialCount;
+            public int interactableCount;
+            public int vertexCount;
+            public string environmentBounds;
+            public string buildResult;
+            public ulong buildSize;
+            public string[] checks;
+        }
+
+        [MenuItem("Yukaze Ranch/Setup Game Scene")]
+        public static void SetupGameScene()
+        {
+            Execute(report =>
+            {
+                EnsureDirectories();
+                AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+                ConfigureModelImporter(EnvironmentPath);
+                ConfigureModelImporter(ResidentPath);
+                ConfigureModelImporter(DoorPath);
+
+                var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                ConfigureRenderSettings();
+
+                var world = new GameObject("Yukaze Ranch World");
+                var environment = InstantiateModel(EnvironmentPath, "Imported Ranch Environment", world.transform);
+                var materialMap = new Dictionary<Material, Material>();
+                ReplaceMaterials(environment, materialMap);
+                AddEnvironmentColliders(environment);
+                SetStaticRecursively(environment);
+
+                var sun = CreateLighting(world.transform);
+                var barnDoor = CreateBarnDoor(world.transform, materialMap);
+                var hud = CreateHud();
+                var player = CreatePlayer(world.transform, hud, materialMap);
+                var sceneCamera = CreateCamera(player.transform, world.transform);
+                player.Configure(sceneCamera.transform, player.GetComponentInChildren<SimpleResidentAnimator>(), hud);
+
+                CreateFarmChores(world.transform, materialMap);
+                CreateHomeTrigger(world.transform);
+                CreateEventSystem();
+
+                var gameObject = new GameObject("Ranch Game Manager");
+                var manager = gameObject.AddComponent<RanchGameManager>();
+                manager.Configure(hud, player, barnDoor, sun, 180f);
+
+                Physics.SyncTransforms();
+                EditorSceneManager.MarkSceneDirty(scene);
+                EditorSceneManager.SaveScene(scene, ScenePath);
+                EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
+                ConfigurePlayerSettings();
+                AssetDatabase.SaveAssets();
+
+                var renderers = environment.GetComponentsInChildren<Renderer>(true);
+                var bounds = CalculateBounds(environment);
+                report.ok = true;
+                report.message = "Playable Yukaze Ranch scene generated.";
+                report.scenePath = ScenePath;
+                report.rendererCount = renderers.Length;
+                report.materialCount = materialMap.Values.Distinct().Count();
+                report.interactableCount = UnityEngine.Object.FindObjectsByType<RanchInteractable>(FindObjectsSortMode.None).Length;
+                report.vertexCount = environment.GetComponentsInChildren<MeshFilter>(true)
+                    .Where(filter => filter.sharedMesh != null)
+                    .Sum(filter => filter.sharedMesh.vertexCount);
+                report.environmentBounds = $"center={bounds.center:F2}, size={bounds.size:F2}";
+                report.checks = CollectValidationChecks().ToArray();
+            });
+        }
+
+        [MenuItem("Yukaze Ranch/Validate Game")]
+        public static void ValidateGame()
+        {
+            Execute(report =>
+            {
+                var scene = EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+                var checks = CollectValidationChecks();
+                var player = UnityEngine.Object.FindFirstObjectByType<RanchPlayerController>();
+                var environment = GameObject.Find("Imported Ranch Environment");
+                var interactables = UnityEngine.Object.FindObjectsByType<RanchInteractable>(FindObjectsSortMode.None);
+                var renderers = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<Renderer>(true)).ToArray();
+
+                report.ok = checks.All(check => check.StartsWith("PASS", StringComparison.Ordinal));
+                report.message = report.ok ? "All editor-side game checks passed." : "One or more game checks failed.";
+                report.scenePath = ScenePath;
+                report.rendererCount = renderers.Length;
+                report.materialCount = renderers.SelectMany(renderer => renderer.sharedMaterials).Where(material => material != null).Distinct().Count();
+                report.interactableCount = interactables.Length;
+                report.vertexCount = environment == null
+                    ? 0
+                    : environment.GetComponentsInChildren<MeshFilter>(true).Where(filter => filter.sharedMesh != null).Sum(filter => filter.sharedMesh.vertexCount);
+                report.environmentBounds = environment == null ? "missing" : $"{CalculateBounds(environment).size:F2}";
+                report.checks = checks.ToArray();
+
+                if (player == null)
+                {
+                    throw new InvalidOperationException("Player is missing from generated scene.");
+                }
+                if (!report.ok)
+                {
+                    throw new InvalidOperationException(string.Join(" | ", checks));
+                }
+            });
+        }
+
+        [MenuItem("Yukaze Ranch/Build WebGL")]
+        public static void BuildWebGL()
+        {
+            Execute(report =>
+            {
+                if (!File.Exists(ScenePath))
+                {
+                    throw new FileNotFoundException("Generate the game scene before building.", ScenePath);
+                }
+
+                ConfigurePlayerSettings();
+                var buildPath = GetArgument("-buildPath") ?? Path.GetFullPath("public");
+                Directory.CreateDirectory(buildPath);
+                EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+                var options = new BuildPlayerOptions
+                {
+                    scenes = new[] { ScenePath },
+                    locationPathName = buildPath,
+                    target = BuildTarget.WebGL,
+                    options = BuildOptions.None
+                };
+                var prebuildChecks = CollectValidationChecks().ToArray();
+                if (prebuildChecks.Any(check => check.StartsWith("FAIL", StringComparison.Ordinal)))
+                {
+                    throw new InvalidOperationException(string.Join(" | ", prebuildChecks));
+                }
+                var build = BuildPipeline.BuildPlayer(options);
+                report.ok = build.summary.result == BuildResult.Succeeded;
+                report.message = report.ok ? "WebGL build completed." : "WebGL build failed.";
+                report.scenePath = ScenePath;
+                report.buildPath = buildPath;
+                report.buildResult = build.summary.result.ToString();
+                report.buildSize = build.summary.totalSize;
+                report.checks = prebuildChecks;
+                if (!report.ok)
+                {
+                    throw new InvalidOperationException($"Unity WebGL build result: {build.summary.result}");
+                }
+            });
+        }
+
+        private static void EnsureDirectories()
+        {
+            Directory.CreateDirectory("Assets/Scenes");
+            Directory.CreateDirectory(MaterialDirectory);
+        }
+
+        private static void ConfigureModelImporter(string path)
+        {
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+            if (AssetImporter.GetAtPath(path) is not ModelImporter importer)
+            {
+                throw new InvalidOperationException($"Model importer not found for {path}");
+            }
+
+            importer.importAnimation = false;
+            importer.importCameras = false;
+            importer.importLights = false;
+            importer.importBlendShapes = false;
+            importer.materialImportMode = ModelImporterMaterialImportMode.ImportStandard;
+            importer.materialLocation = ModelImporterMaterialLocation.InPrefab;
+            importer.globalScale = 1f;
+            importer.isReadable = true;
+            importer.SaveAndReimport();
+        }
+
+        private static GameObject InstantiateModel(string path, string name, Transform parent)
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            if (prefab == null)
+            {
+                throw new FileNotFoundException($"Unity could not import model {path}");
+            }
+
+            var instance = PrefabUtility.InstantiatePrefab(prefab) as GameObject;
+            if (instance == null)
+            {
+                throw new InvalidOperationException($"Failed to instantiate {path}");
+            }
+            instance.name = name;
+            instance.transform.SetParent(parent, false);
+            instance.transform.localPosition = Vector3.zero;
+            instance.transform.localRotation = Quaternion.Euler(-90f, 0f, 0f);
+            instance.transform.localScale = Vector3.one;
+            return instance;
+        }
+
+        private static void ReplaceMaterials(GameObject root, IDictionary<Material, Material> cache)
+        {
+            foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
+            {
+                var replacements = renderer.sharedMaterials;
+                for (var index = 0; index < replacements.Length; index++)
+                {
+                    var source = replacements[index];
+                    if (source == null)
+                    {
+                        continue;
+                    }
+                    if (!cache.TryGetValue(source, out var replacement))
+                    {
+                        replacement = CreateConvertedMaterial(source);
+                        cache[source] = replacement;
+                    }
+                    replacements[index] = replacement;
+                }
+                renderer.sharedMaterials = replacements;
+            }
+        }
+
+        private static Material CreateConvertedMaterial(Material source)
+        {
+            var lower = source.name.ToLowerInvariant();
+            var transparent = colorAlpha(source) < 0.98f || lower.Contains("cloud") || lower.Contains("smoke") || lower.Contains("water");
+            var shader = Shader.Find(transparent ? "Yukaze/LowPoly Transparent" : "Yukaze/LowPoly");
+            if (shader == null)
+            {
+                throw new InvalidOperationException("URP Lit shader is unavailable.");
+            }
+
+            var assetName = Sanitize(source.name) + ".mat";
+            var path = $"{MaterialDirectory}/{assetName}";
+            var material = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (material == null)
+            {
+                material = new Material(shader) { name = Sanitize(source.name) };
+                AssetDatabase.CreateAsset(material, path);
+            }
+            material.shader = shader;
+
+            var color = source.HasProperty("_BaseColor")
+                ? source.GetColor("_BaseColor")
+                : source.HasProperty("_Color") ? source.color : Color.white;
+            material.SetColor("_BaseColor", color);
+            material.SetFloat("_ShadeStrength", 0.42f);
+            material.SetFloat("_Brightness", 1f);
+            if (lower.Contains("window") || lower.Contains("interior") || lower.Contains("lantern"))
+            {
+                material.SetFloat("_ShadeStrength", 0f);
+                material.SetFloat("_Brightness", 1.38f);
+            }
+
+            if (transparent)
+            {
+                color.a = Mathf.Clamp(color.a, 0.28f, 0.82f);
+                material.SetColor("_BaseColor", color);
+            }
+            EditorUtility.SetDirty(material);
+            return material;
+        }
+
+        private static float colorAlpha(Material source)
+        {
+            if (source.HasProperty("_BaseColor")) return source.GetColor("_BaseColor").a;
+            if (source.HasProperty("_Color")) return source.color.a;
+            return 1f;
+        }
+
+        private static void ConfigureTransparent(Material material, float alpha)
+        {
+            var color = material.GetColor("_BaseColor");
+            color.a = alpha;
+            material.SetColor("_BaseColor", color);
+            material.SetFloat("_Surface", 1f);
+            material.SetFloat("_Blend", 0f);
+            material.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+            material.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+            material.SetFloat("_ZWrite", 0f);
+            material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            material.renderQueue = (int)RenderQueue.Transparent;
+        }
+
+        private static void AddEnvironmentColliders(GameObject environment)
+        {
+            foreach (var filter in environment.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (filter.sharedMesh == null)
+                {
+                    continue;
+                }
+                var collider = filter.gameObject.GetComponent<MeshCollider>();
+                if (collider == null)
+                {
+                    collider = filter.gameObject.AddComponent<MeshCollider>();
+                }
+                collider.sharedMesh = filter.sharedMesh;
+                collider.convex = false;
+            }
+        }
+
+        private static void SetStaticRecursively(GameObject root)
+        {
+            foreach (var child in root.GetComponentsInChildren<Transform>(true))
+            {
+                GameObjectUtility.SetStaticEditorFlags(
+                    child.gameObject,
+                    StaticEditorFlags.BatchingStatic | StaticEditorFlags.OccluderStatic | StaticEditorFlags.OccludeeStatic);
+            }
+        }
+
+        private static Light CreateLighting(Transform parent)
+        {
+            var sunObject = new GameObject("Sun");
+            sunObject.transform.SetParent(parent, false);
+            sunObject.transform.rotation = Quaternion.Euler(34f, -38f, 0f);
+            var light = sunObject.AddComponent<Light>();
+            light.type = LightType.Directional;
+            light.color = new Color(1f, 0.89f, 0.70f);
+            light.intensity = 1.25f;
+            light.shadows = LightShadows.None;
+            RenderSettings.sun = light;
+            return light;
+        }
+
+        private static void ConfigureRenderSettings()
+        {
+            RenderSettings.ambientMode = AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = new Color(0.46f, 0.60f, 0.68f);
+            RenderSettings.ambientEquatorColor = new Color(0.46f, 0.43f, 0.31f);
+            RenderSettings.ambientGroundColor = new Color(0.18f, 0.23f, 0.18f);
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.Linear;
+            RenderSettings.fogStartDistance = 28f;
+            RenderSettings.fogEndDistance = 74f;
+            RenderSettings.fogColor = new Color(0.52f, 0.68f, 0.76f);
+
+            var shader = Shader.Find("Skybox/Procedural");
+            if (shader == null)
+            {
+                return;
+            }
+            const string path = MaterialDirectory + "/YukazeSkybox.mat";
+            var skybox = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (skybox == null)
+            {
+                skybox = new Material(shader) { name = "YukazeSkybox" };
+                AssetDatabase.CreateAsset(skybox, path);
+            }
+            skybox.SetColor("_SkyTint", new Color(0.48f, 0.70f, 0.82f));
+            skybox.SetColor("_GroundColor", new Color(0.30f, 0.28f, 0.20f));
+            skybox.SetFloat("_AtmosphereThickness", 0.75f);
+            skybox.SetFloat("_Exposure", 1.08f);
+            RenderSettings.skybox = skybox;
+        }
+
+        private static RanchDoorController CreateBarnDoor(Transform parent, IDictionary<Material, Material> materials)
+        {
+            var door = InstantiateModel(DoorPath, "Sliding Barn Door", parent);
+            ReplaceMaterials(door, materials);
+            var bounds = CalculateBounds(door);
+            var collider = door.AddComponent<BoxCollider>();
+            collider.center = door.transform.InverseTransformPoint(bounds.center);
+            collider.size = bounds.size;
+            var controller = door.AddComponent<RanchDoorController>();
+            controller.Configure(collider);
+            return controller;
+        }
+
+        private static RanchPlayerController CreatePlayer(Transform parent, RanchHud hud, IDictionary<Material, Material> materials)
+        {
+            var playerObject = new GameObject("Player");
+            playerObject.transform.SetParent(parent, false);
+            playerObject.transform.position = new Vector3(-4.6f, 0.16f, 4.8f);
+            var character = playerObject.AddComponent<CharacterController>();
+            character.radius = 0.32f;
+            character.height = 1.88f;
+            character.center = new Vector3(0f, 0.94f, 0f);
+            character.stepOffset = 0.32f;
+            character.slopeLimit = 52f;
+
+            var resident = InstantiateModel(ResidentPath, "Farm Resident Model", playerObject.transform);
+            ReplaceMaterials(resident, materials);
+            resident.transform.localPosition = Vector3.zero;
+            resident.transform.localRotation = Quaternion.Euler(-90f, 0f, 0f);
+            resident.transform.localScale = Vector3.one;
+            resident.AddComponent<SimpleResidentAnimator>();
+            return playerObject.AddComponent<RanchPlayerController>();
+        }
+
+        private static Camera CreateCamera(Transform player, Transform parent)
+        {
+            var cameraObject = new GameObject("Main Camera");
+            cameraObject.tag = "MainCamera";
+            cameraObject.transform.SetParent(parent, false);
+            cameraObject.transform.position = player.position + new Vector3(-5f, 4.4f, -6.4f);
+            var camera = cameraObject.AddComponent<Camera>();
+            camera.fieldOfView = 56f;
+            camera.nearClipPlane = 0.08f;
+            camera.farClipPlane = 120f;
+            camera.allowHDR = false;
+            var rig = cameraObject.AddComponent<RanchCameraRig>();
+            rig.Configure(player, 9.2f, 2.35f, 145f, 24f);
+            cameraObject.AddComponent<AudioListener>();
+            return camera;
+        }
+
+        private static void CreateFarmChores(Transform parent, IDictionary<Material, Material> importedMaterials)
+        {
+            var chores = new GameObject("Farm Chores");
+            chores.transform.SetParent(parent, false);
+
+            var hayMaterial = CreateGameMaterial("Chore Hay", new Color(0.82f, 0.56f, 0.18f), false);
+            var bandMaterial = CreateGameMaterial("Chore Hay Bands", new Color(0.42f, 0.25f, 0.12f), false);
+            var woodMaterial = CreateGameMaterial("Repair Wood", new Color(0.47f, 0.25f, 0.12f), false);
+            var waterMaterial = CreateGameMaterial("Fresh Water", new Color(0.24f, 0.62f, 0.76f, 0.78f), true);
+            var metalMaterial = CreateGameMaterial("Pump Metal", new Color(0.32f, 0.39f, 0.40f), false, 0.65f);
+            var goldMarker = CreateGameMaterial("Gold Marker", new Color(1f, 0.72f, 0.25f), true);
+            var redMarker = CreateGameMaterial("Repair Marker", new Color(0.95f, 0.35f, 0.24f), true);
+            var blueMarker = CreateGameMaterial("Water Marker", new Color(0.28f, 0.76f, 0.92f), true);
+            var greenMarker = CreateGameMaterial("Cow Marker", new Color(0.48f, 0.82f, 0.42f), true);
+            var homeMarker = CreateGameMaterial("Home Marker", new Color(1f, 0.86f, 0.55f), true);
+
+            var hayPositions = new[]
+            {
+                new Vector3(-2.7f, 0.48f, 3.75f),
+                new Vector3(6.1f, 0.52f, 3.4f),
+                new Vector3(6.4f, 0.58f, -4.7f)
+            };
+            for (var index = 0; index < hayPositions.Length; index++)
+            {
+                CreateHayChore(chores.transform, index + 1, hayPositions[index], hayMaterial, bandMaterial, goldMarker);
+            }
+
+            CreateFenceChore(chores.transform, woodMaterial, redMarker);
+            CreatePumpChore(chores.transform, metalMaterial, waterMaterial, blueMarker);
+            CreateCowChore(chores.transform, greenMarker);
+            CreateDoorChore(chores.transform, homeMarker);
+        }
+
+        private static void CreateHayChore(
+            Transform parent,
+            int index,
+            Vector3 position,
+            Material hay,
+            Material band,
+            Material markerMaterial)
+        {
+            var root = new GameObject($"Lost Hay {index}");
+            root.transform.SetParent(parent, false);
+            root.transform.position = position;
+            root.transform.rotation = Quaternion.Euler(0f, index * 21f, 0f);
+            var body = CreatePrimitive(PrimitiveType.Cube, "Hay Bundle", root.transform, Vector3.zero, new Vector3(0.72f, 0.44f, 0.48f), hay);
+            var renderers = new List<Renderer> { body.GetComponent<Renderer>() };
+            foreach (var x in new[] { -0.22f, 0.22f })
+            {
+                var strap = CreatePrimitive(PrimitiveType.Cube, "Strap", root.transform, new Vector3(x, 0f, 0f), new Vector3(0.055f, 0.47f, 0.51f), band);
+                renderers.Add(strap.GetComponent<Renderer>());
+            }
+            var marker = CreateMarker(root.transform, markerMaterial, 1.15f);
+            var interactable = root.AddComponent<RanchInteractable>();
+            interactable.Configure(RanchInteractionKind.Hay, index, 0.16f, marker, body.transform, renderers.ToArray());
+        }
+
+        private static void CreateFenceChore(Transform parent, Material wood, Material markerMaterial)
+        {
+            var root = new GameObject("Broken Pasture Fence");
+            root.transform.SetParent(parent, false);
+            root.transform.position = new Vector3(8.45f, 0.72f, -2.25f);
+            var left = CreatePrimitive(PrimitiveType.Cube, "Fence Post L", root.transform, new Vector3(-1.05f, 0.45f, 0f), new Vector3(0.18f, 1.5f, 0.18f), wood);
+            var right = CreatePrimitive(PrimitiveType.Cube, "Fence Post R", root.transform, new Vector3(1.05f, 0.45f, 0f), new Vector3(0.18f, 1.5f, 0.18f), wood);
+            var fixedRail = CreatePrimitive(PrimitiveType.Cube, "Lower Rail", root.transform, new Vector3(0f, 0.28f, 0f), new Vector3(2.2f, 0.14f, 0.14f), wood);
+            var brokenRail = CreatePrimitive(PrimitiveType.Cube, "Broken Rail", root.transform, new Vector3(0f, 0.78f, 0f), new Vector3(2.2f, 0.14f, 0.14f), wood);
+            brokenRail.transform.localRotation = Quaternion.Euler(0f, 0f, -24f);
+            var marker = CreateMarker(root.transform, markerMaterial, 1.85f);
+            var interactable = root.AddComponent<RanchInteractable>();
+            interactable.Configure(
+                RanchInteractionKind.Fence,
+                4,
+                1.35f,
+                marker,
+                brokenRail.transform,
+                new[] { left.GetComponent<Renderer>(), right.GetComponent<Renderer>(), fixedRail.GetComponent<Renderer>(), brokenRail.GetComponent<Renderer>() });
+        }
+
+        private static void CreatePumpChore(Transform parent, Material metal, Material water, Material markerMaterial)
+        {
+            var root = new GameObject("Windmill Water Pump");
+            root.transform.SetParent(parent, false);
+            root.transform.position = new Vector3(-8f, 0.42f, -6.7f);
+            CreatePrimitive(PrimitiveType.Cylinder, "Pump", root.transform, new Vector3(0f, 0.52f, 0f), new Vector3(0.34f, 0.78f, 0.34f), metal);
+            var handle = CreatePrimitive(PrimitiveType.Cube, "Pump Handle", root.transform, new Vector3(0.28f, 1.02f, 0f), new Vector3(0.62f, 0.10f, 0.12f), metal);
+            handle.transform.localRotation = Quaternion.Euler(0f, 0f, -18f);
+            CreatePrimitive(PrimitiveType.Cube, "Trough", root.transform, new Vector3(1.25f, 0.12f, -0.5f), new Vector3(1.45f, 0.28f, 0.76f), metal);
+            var fill = CreatePrimitive(PrimitiveType.Cube, "Water Fill", root.transform, new Vector3(1.25f, 0.31f, -0.5f), new Vector3(1.25f, 0.035f, 0.58f), water);
+            var marker = CreateMarker(root.transform, markerMaterial, 1.65f);
+            var interactable = root.AddComponent<RanchInteractable>();
+            interactable.Configure(RanchInteractionKind.Pump, 5, 1.45f, marker, fill.transform, new[] { fill.GetComponent<Renderer>() });
+        }
+
+        private static void CreateCowChore(Transform parent, Material markerMaterial)
+        {
+            var root = new GameObject("Feed Mugi");
+            root.transform.SetParent(parent, false);
+            root.transform.position = new Vector3(-2.35f, 0.45f, -1.35f);
+            var marker = CreateMarker(root.transform, markerMaterial, 2.15f);
+            marker.localScale = Vector3.one * 0.28f;
+            var interactable = root.AddComponent<RanchInteractable>();
+            interactable.Configure(RanchInteractionKind.Cow, 6, 1.25f, marker, null, Array.Empty<Renderer>());
+        }
+
+        private static void CreateDoorChore(Transform parent, Material markerMaterial)
+        {
+            var root = new GameObject("Open Barn Door");
+            root.transform.SetParent(parent, false);
+            root.transform.position = new Vector3(1.48f, 0.52f, 1.18f);
+            var marker = CreateMarker(root.transform, markerMaterial, 2.05f);
+            var interactable = root.AddComponent<RanchInteractable>();
+            interactable.Configure(RanchInteractionKind.Door, 7, 0.35f, marker, null, Array.Empty<Renderer>());
+        }
+
+        private static void CreateHomeTrigger(Transform parent)
+        {
+            var triggerObject = new GameObject("Home Interior Trigger");
+            triggerObject.transform.SetParent(parent, false);
+            triggerObject.transform.position = new Vector3(1.48f, 1.18f, -0.15f);
+            var collider = triggerObject.AddComponent<BoxCollider>();
+            collider.isTrigger = true;
+            collider.size = new Vector3(1.65f, 2.25f, 1.35f);
+            triggerObject.AddComponent<RanchHomeTrigger>();
+        }
+
+        private static Transform CreateMarker(Transform parent, Material material, float height)
+        {
+            var marker = CreatePrimitive(
+                PrimitiveType.Cube,
+                "Task Marker",
+                parent,
+                new Vector3(0f, height, 0f),
+                Vector3.one * 0.22f,
+                material);
+            marker.transform.localRotation = Quaternion.Euler(35f, 45f, 35f);
+            return marker.transform;
+        }
+
+        private static GameObject CreatePrimitive(
+            PrimitiveType primitiveType,
+            string name,
+            Transform parent,
+            Vector3 localPosition,
+            Vector3 localScale,
+            Material material)
+        {
+            var primitive = GameObject.CreatePrimitive(primitiveType);
+            primitive.name = name;
+            primitive.transform.SetParent(parent, false);
+            primitive.transform.localPosition = localPosition;
+            primitive.transform.localScale = localScale;
+            var collider = primitive.GetComponent<Collider>();
+            if (collider != null)
+            {
+                UnityEngine.Object.DestroyImmediate(collider);
+            }
+            primitive.GetComponent<Renderer>().sharedMaterial = material;
+            return primitive;
+        }
+
+        private static Material CreateGameMaterial(string name, Color color, bool emissive, float metallic = 0f)
+        {
+            var path = $"{MaterialDirectory}/{Sanitize(name)}.mat";
+            var material = AssetDatabase.LoadAssetAtPath<Material>(path);
+            var shader = Shader.Find(color.a < 0.98f ? "Yukaze/LowPoly Transparent" : "Yukaze/LowPoly");
+            if (shader == null)
+            {
+                throw new InvalidOperationException("URP Lit shader is unavailable.");
+            }
+            if (material == null)
+            {
+                material = new Material(shader) { name = name };
+                AssetDatabase.CreateAsset(material, path);
+            }
+            material.shader = shader;
+            material.SetColor("_BaseColor", color);
+            material.SetFloat("_ShadeStrength", emissive ? 0f : 0.38f);
+            material.SetFloat("_Brightness", emissive ? 1.32f : metallic > 0f ? 1.08f : 1f);
+            EditorUtility.SetDirty(material);
+            return material;
+        }
+
+        private static void CreateAtmosphere(Transform parent)
+        {
+            var dustRoot = new GameObject("Firefly Dust");
+            dustRoot.transform.SetParent(parent, false);
+            dustRoot.transform.position = new Vector3(1f, 1.5f, 0f);
+            var particles = dustRoot.AddComponent<ParticleSystem>();
+            var main = particles.main;
+            main.startLifetime = 7f;
+            main.startSpeed = 0.18f;
+            main.startSize = 0.055f;
+            main.maxParticles = 90;
+            main.startColor = new Color(1f, 0.84f, 0.48f, 0.58f);
+            var emission = particles.emission;
+            emission.rateOverTime = 8f;
+            var shape = particles.shape;
+            shape.shapeType = ParticleSystemShapeType.Box;
+            shape.scale = new Vector3(24f, 4f, 20f);
+        }
+
+        private static RanchHud CreateHud()
+        {
+            var canvasObject = new GameObject("Game HUD");
+            var canvas = canvasObject.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 20;
+            var scaler = canvasObject.AddComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1920f, 1080f);
+            scaler.matchWidthOrHeight = 0.5f;
+            canvasObject.AddComponent<GraphicRaycaster>();
+            var hud = canvasObject.AddComponent<RanchHud>();
+
+            var ink = new Color(0.96f, 0.94f, 0.84f);
+            var panel = new Color(0.055f, 0.085f, 0.075f, 0.88f);
+            var line = new Color(0.72f, 0.55f, 0.27f, 0.70f);
+
+            var taskPanel = CreateUiPanel(canvasObject.transform, "Task Panel", new Vector2(24f, -24f), new Vector2(420f, 238f), new Vector2(0f, 1f), panel);
+            CreateUiText(taskPanel.transform, "Title", "YUKAZE RANCH", 22, FontStyle.Bold, TextAnchor.UpperLeft, new Vector2(22f, -18f), new Vector2(370f, 34f), ink);
+            CreateUiText(taskPanel.transform, "Subtitle", "日暮れまでの仕事", 16, FontStyle.Normal, TextAnchor.UpperLeft, new Vector2(22f, -52f), new Vector2(370f, 26f), new Color(0.82f, 0.66f, 0.38f));
+            var checklist = CreateUiText(taskPanel.transform, "Checklist", string.Empty, 18, FontStyle.Normal, TextAnchor.UpperLeft, new Vector2(22f, -88f), new Vector2(370f, 130f), ink);
+
+            var timerPanel = CreateUiPanel(canvasObject.transform, "Timer Panel", new Vector2(-24f, -24f), new Vector2(220f, 84f), new Vector2(1f, 1f), panel);
+            CreateUiText(timerPanel.transform, "Label", "SUNSET", 12, FontStyle.Bold, TextAnchor.UpperCenter, new Vector2(0f, -10f), new Vector2(190f, 20f), new Color(0.82f, 0.66f, 0.38f));
+            var timer = CreateUiText(timerPanel.transform, "Timer", "03:00", 30, FontStyle.Bold, TextAnchor.UpperCenter, new Vector2(0f, -31f), new Vector2(190f, 40f), ink);
+
+            var promptPanel = CreateUiPanel(canvasObject.transform, "Prompt Panel", new Vector2(0f, 72f), new Vector2(620f, 86f), new Vector2(0.5f, 0f), panel);
+            var prompt = CreateUiText(promptPanel.transform, "Prompt", string.Empty, 20, FontStyle.Bold, TextAnchor.MiddleCenter, new Vector2(0f, 8f), new Vector2(574f, 54f), ink);
+            var progressBack = CreateUiPanel(promptPanel.transform, "Progress Back", new Vector2(0f, 9f), new Vector2(574f, 5f), new Vector2(0.5f, 0f), new Color(1f, 1f, 1f, 0.14f));
+            var progressObject = CreateUiPanel(progressBack.transform, "Progress", Vector2.zero, Vector2.zero, new Vector2(0.5f, 0.5f), line);
+            var progress = progressObject.GetComponent<Image>();
+            var progressRect = progressObject.GetComponent<RectTransform>();
+            progressRect.anchorMin = Vector2.zero;
+            progressRect.anchorMax = Vector2.one;
+            progressRect.offsetMin = Vector2.zero;
+            progressRect.offsetMax = Vector2.zero;
+            progress.type = Image.Type.Filled;
+            progress.fillMethod = Image.FillMethod.Horizontal;
+
+            var messagePanel = CreateUiPanel(canvasObject.transform, "Message Panel", new Vector2(0f, -132f), new Vector2(720f, 58f), new Vector2(0.5f, 1f), new Color(0.055f, 0.085f, 0.075f, 0.80f));
+            var message = CreateUiText(messagePanel.transform, "Message", string.Empty, 18, FontStyle.Normal, TextAnchor.MiddleCenter, Vector2.zero, new Vector2(680f, 48f), ink);
+            var messageGroup = messagePanel.AddComponent<CanvasGroup>();
+
+            var help = CreateUiText(canvasObject.transform, "Controls", "WASD 移動   SHIFT 走る   右ドラッグ 視点   E 調べる   R リトライ", 16, FontStyle.Normal, TextAnchor.LowerCenter, new Vector2(0f, 18f), new Vector2(900f, 34f), new Color(1f, 1f, 1f, 0.82f));
+            var helpRect = help.GetComponent<RectTransform>();
+            helpRect.anchorMin = new Vector2(0.5f, 0f);
+            helpRect.anchorMax = new Vector2(0.5f, 0f);
+            helpRect.pivot = new Vector2(0.5f, 0f);
+
+            var result = CreateUiPanel(canvasObject.transform, "Result Panel", Vector2.zero, Vector2.zero, new Vector2(0.5f, 0.5f), new Color(0.025f, 0.045f, 0.04f, 0.94f));
+            var resultRect = result.GetComponent<RectTransform>();
+            resultRect.anchorMin = Vector2.zero;
+            resultRect.anchorMax = Vector2.one;
+            resultRect.offsetMin = Vector2.zero;
+            resultRect.offsetMax = Vector2.zero;
+            var resultTitle = CreateUiText(result.transform, "Result Title", string.Empty, 48, FontStyle.Bold, TextAnchor.MiddleCenter, new Vector2(0f, 120f), new Vector2(900f, 72f), ink);
+            var resultBody = CreateUiText(result.transform, "Result Body", string.Empty, 22, FontStyle.Normal, TextAnchor.MiddleCenter, new Vector2(0f, 10f), new Vector2(900f, 140f), ink);
+            var restartButton = CreateUiButton(result.transform, "Restart Button", "もう一度", new Vector2(0f, -110f), new Vector2(220f, 58f), line, ink);
+            UnityEventTools.AddPersistentListener(restartButton.onClick, hud.RestartGame);
+
+            var touchRoot = CreateTouchControls(canvasObject.transform, ink);
+            hud.Configure(timer, checklist, promptPanel, prompt, progress, message, messageGroup, result, resultTitle, resultBody, touchRoot);
+            result.SetActive(false);
+            return hud;
+        }
+
+        private static GameObject CreateTouchControls(Transform parent, Color ink)
+        {
+            var root = new GameObject("Touch Controls", typeof(RectTransform));
+            root.transform.SetParent(parent, false);
+            var rect = root.GetComponent<RectTransform>();
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.offsetMin = Vector2.zero;
+            rect.offsetMax = Vector2.zero;
+
+            var look = CreateUiPanel(root.transform, "Look Area", Vector2.zero, Vector2.zero, new Vector2(1f, 0.5f), new Color(0f, 0f, 0f, 0.001f));
+            var lookRect = look.GetComponent<RectTransform>();
+            lookRect.anchorMin = new Vector2(0.5f, 0f);
+            lookRect.anchorMax = Vector2.one;
+            lookRect.offsetMin = Vector2.zero;
+            lookRect.offsetMax = Vector2.zero;
+            look.AddComponent<RanchTouchLook>();
+
+            var joystickBase = CreateUiPanel(root.transform, "Move Pad", new Vector2(54f, 54f), new Vector2(164f, 164f), new Vector2(0f, 0f), new Color(0.04f, 0.07f, 0.06f, 0.58f));
+            var knob = CreateUiPanel(joystickBase.transform, "Move Knob", Vector2.zero, new Vector2(68f, 68f), new Vector2(0.5f, 0.5f), new Color(0.82f, 0.66f, 0.38f, 0.78f));
+            var joystick = joystickBase.AddComponent<RanchVirtualJoystick>();
+            joystick.Configure(joystickBase.GetComponent<RectTransform>(), knob.GetComponent<RectTransform>(), 58f);
+
+            var action = CreateUiButton(root.transform, "Action", "E", new Vector2(-58f, 64f), new Vector2(112f, 112f), new Color(0.72f, 0.55f, 0.27f, 0.84f), ink);
+            var actionRect = action.GetComponent<RectTransform>();
+            actionRect.anchorMin = new Vector2(1f, 0f);
+            actionRect.anchorMax = new Vector2(1f, 0f);
+            actionRect.pivot = new Vector2(1f, 0f);
+            var actionTouch = action.gameObject.AddComponent<RanchTouchAction>();
+            actionTouch.Configure(false);
+
+            var sprint = CreateUiButton(root.transform, "Sprint", ">>", new Vector2(-190f, 54f), new Vector2(90f, 72f), new Color(0.16f, 0.32f, 0.27f, 0.74f), ink);
+            var sprintRect = sprint.GetComponent<RectTransform>();
+            sprintRect.anchorMin = new Vector2(1f, 0f);
+            sprintRect.anchorMax = new Vector2(1f, 0f);
+            sprintRect.pivot = new Vector2(1f, 0f);
+            var sprintTouch = sprint.gameObject.AddComponent<RanchTouchAction>();
+            sprintTouch.Configure(true);
+            return root;
+        }
+
+        private static GameObject CreateUiPanel(Transform parent, string name, Vector2 anchoredPosition, Vector2 size, Vector2 pivot, Color color)
+        {
+            var panel = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+            panel.transform.SetParent(parent, false);
+            var rect = panel.GetComponent<RectTransform>();
+            rect.anchorMin = pivot;
+            rect.anchorMax = pivot;
+            rect.pivot = pivot;
+            rect.anchoredPosition = anchoredPosition;
+            rect.sizeDelta = size;
+            panel.GetComponent<Image>().color = color;
+            return panel;
+        }
+
+        private static Text CreateUiText(
+            Transform parent,
+            string name,
+            string content,
+            int fontSize,
+            FontStyle style,
+            TextAnchor alignment,
+            Vector2 anchoredPosition,
+            Vector2 size,
+            Color color)
+        {
+            var textObject = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
+            textObject.transform.SetParent(parent, false);
+            var rect = textObject.GetComponent<RectTransform>();
+            rect.anchorMin = new Vector2(0.5f, 1f);
+            rect.anchorMax = new Vector2(0.5f, 1f);
+            rect.pivot = new Vector2(0.5f, 1f);
+            rect.anchoredPosition = anchoredPosition;
+            rect.sizeDelta = size;
+            var text = textObject.GetComponent<Text>();
+            uiFont ??= AssetDatabase.LoadAssetAtPath<Font>(UiFontPath);
+            text.font = uiFont != null ? uiFont : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            text.text = content;
+            text.fontSize = fontSize;
+            text.fontStyle = style;
+            text.alignment = alignment;
+            text.color = color;
+            text.horizontalOverflow = HorizontalWrapMode.Wrap;
+            text.verticalOverflow = VerticalWrapMode.Overflow;
+            text.raycastTarget = false;
+            return text;
+        }
+
+        private static Button CreateUiButton(Transform parent, string name, string label, Vector2 position, Vector2 size, Color background, Color textColor)
+        {
+            var root = CreateUiPanel(parent, name, position, size, new Vector2(0.5f, 0.5f), background);
+            var button = root.AddComponent<Button>();
+            button.targetGraphic = root.GetComponent<Image>();
+            var text = CreateUiText(root.transform, "Label", label, 20, FontStyle.Bold, TextAnchor.MiddleCenter, Vector2.zero, size, textColor);
+            var rect = text.GetComponent<RectTransform>();
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.pivot = new Vector2(0.5f, 0.5f);
+            rect.offsetMin = Vector2.zero;
+            rect.offsetMax = Vector2.zero;
+            return button;
+        }
+
+        private static void CreateEventSystem()
+        {
+            var eventSystem = new GameObject("EventSystem");
+            eventSystem.AddComponent<EventSystem>();
+            eventSystem.AddComponent<StandaloneInputModule>();
+        }
+
+        private static void ConfigurePlayerSettings()
+        {
+            ConfigureRenderPipelineForWebGl();
+            PlayerSettings.companyName = "SakuraRin";
+            PlayerSettings.productName = "Yukaze Ranch: Before Sunset";
+            PlayerSettings.defaultWebScreenWidth = 1280;
+            PlayerSettings.defaultWebScreenHeight = 720;
+            PlayerSettings.runInBackground = true;
+            PlayerSettings.colorSpace = ColorSpace.Linear;
+            PlayerSettings.WebGL.template = WebGlTemplate;
+            PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Disabled;
+            PlayerSettings.WebGL.dataCaching = false;
+            PlayerSettings.WebGL.memorySize = 512;
+            PlayerSettings.WebGL.exceptionSupport = WebGLExceptionSupport.ExplicitlyThrownExceptionsOnly;
+            PlayerSettings.SetScriptingBackend(BuildTargetGroup.WebGL, ScriptingImplementation.IL2CPP);
+            PlayerSettings.SetManagedStrippingLevel(BuildTargetGroup.WebGL, ManagedStrippingLevel.Low);
+            QualitySettings.vSyncCount = 0;
+            QualitySettings.shadows = ShadowQuality.Disable;
+            QualitySettings.antiAliasing = 0;
+            QualitySettings.shadowDistance = 45f;
+        }
+
+        private static void ConfigureRenderPipelineForWebGl()
+        {
+            var pipelineAsset = AssetDatabase.LoadMainAssetAtPath(MobilePipelinePath);
+            if (pipelineAsset == null)
+            {
+                return;
+            }
+
+            var serializedAsset = new SerializedObject(pipelineAsset);
+            var renderScale = serializedAsset.FindProperty("m_RenderScale");
+            var upscalingFilter = serializedAsset.FindProperty("m_UpscalingFilter");
+            if (renderScale != null)
+            {
+                renderScale.floatValue = 1f;
+            }
+            if (upscalingFilter != null)
+            {
+                upscalingFilter.intValue = 1;
+            }
+            serializedAsset.ApplyModifiedPropertiesWithoutUndo();
+            EditorUtility.SetDirty(pipelineAsset);
+        }
+
+        private static List<string> CollectValidationChecks()
+        {
+            var checks = new List<string>();
+            var environment = GameObject.Find("Imported Ranch Environment");
+            checks.Add(environment != null ? "PASS environment imported" : "FAIL environment missing");
+            checks.Add(environment != null && environment.GetComponentsInChildren<MeshFilter>(true).Any(filter => filter.sharedMesh != null && filter.sharedMesh.vertexCount > 1000)
+                ? "PASS ranch mesh populated"
+                : "FAIL ranch mesh empty");
+            checks.Add(UnityEngine.Object.FindFirstObjectByType<RanchPlayerController>() != null ? "PASS player controller" : "FAIL player controller");
+            checks.Add(UnityEngine.Object.FindFirstObjectByType<RanchGameManager>() != null ? "PASS game manager" : "FAIL game manager");
+            checks.Add(UnityEngine.Object.FindFirstObjectByType<RanchHomeTrigger>() != null ? "PASS home trigger" : "FAIL home trigger");
+            checks.Add(UnityEngine.Object.FindObjectsByType<RanchInteractable>(FindObjectsSortMode.None).Length == 7 ? "PASS seven interactables" : "FAIL interactable count");
+            checks.Add(Camera.main != null ? "PASS main camera" : "FAIL main camera");
+            checks.Add(EditorBuildSettings.scenes.Any(scene => scene.enabled && scene.path == ScenePath) ? "PASS build scene" : "FAIL build scene");
+            return checks;
+        }
+
+        private static Bounds CalculateBounds(GameObject root)
+        {
+            var renderers = root.GetComponentsInChildren<Renderer>(true);
+            if (renderers.Length == 0)
+            {
+                return new Bounds(root.transform.position, Vector3.zero);
+            }
+            var bounds = renderers[0].bounds;
+            foreach (var renderer in renderers.Skip(1))
+            {
+                bounds.Encapsulate(renderer.bounds);
+            }
+            return bounds;
+        }
+
+        private static string Sanitize(string value)
+        {
+            var invalid = Path.GetInvalidFileNameChars();
+            return new string(value.Select(character => invalid.Contains(character) ? '_' : character).ToArray())
+                .Replace(' ', '_');
+        }
+
+        private static string GetArgument(string name)
+        {
+            var args = Environment.GetCommandLineArgs();
+            for (var index = 0; index < args.Length - 1; index++)
+            {
+                if (args[index] == name)
+                {
+                    return args[index + 1];
+                }
+            }
+            return null;
+        }
+
+        private static void Execute(Action<AutomationReport> action)
+        {
+            var report = new AutomationReport();
+            try
+            {
+                action(report);
+                if (!report.ok)
+                {
+                    report.ok = true;
+                }
+            }
+            catch (Exception exception)
+            {
+                report.ok = false;
+                report.message = exception.ToString();
+                WriteReport(report);
+                Debug.LogException(exception);
+                throw;
+            }
+            WriteReport(report);
+            Debug.Log(JsonUtility.ToJson(report, true));
+        }
+
+        private static void WriteReport(AutomationReport report)
+        {
+            var path = GetArgument("-reportPath");
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return;
+            }
+            var directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrWhiteSpace(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+            File.WriteAllText(path, JsonUtility.ToJson(report, true));
+        }
+    }
+}
+#endif
