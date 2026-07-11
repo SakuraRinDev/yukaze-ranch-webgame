@@ -9,8 +9,19 @@ namespace YukazeRanch
         [SerializeField] private float height = 2.35f;
         [SerializeField] private float yaw = 145f;
         [SerializeField] private float pitch = 24f;
+        [SerializeField] private float portraitDistanceMultiplier = 1.3f;
+        [SerializeField] private float portraitHeightOffset = 0.55f;
+        [SerializeField] private float landscapeFieldOfView = 56f;
+        [SerializeField] private float portraitFieldOfView = 66f;
 
         private Vector3 velocity;
+        private Camera rigCamera;
+
+        private void Awake()
+        {
+            rigCamera = GetComponent<Camera>();
+            Application.targetFrameRate = 60;
+        }
 
         public void SetTarget(Transform followTarget)
         {
@@ -44,9 +55,19 @@ namespace YukazeRanch
             pitch = Mathf.Clamp(pitch - pointerDelta.y, 10f, 42f);
             distance = Mathf.Clamp(distance - Input.mouseScrollDelta.y * 0.55f, 4.8f, 10f);
 
-            var pivot = target.position + Vector3.up * height;
+            var portrait = Screen.height > Screen.width;
+            var framingDistance = distance * (portrait ? portraitDistanceMultiplier : 1f);
+            var framingHeight = height + (portrait ? portraitHeightOffset : 0f);
+            if (rigCamera != null)
+            {
+                var targetFieldOfView = portrait ? portraitFieldOfView : landscapeFieldOfView;
+                var blend = 1f - Mathf.Exp(-6f * Time.deltaTime);
+                rigCamera.fieldOfView = Mathf.Lerp(rigCamera.fieldOfView, targetFieldOfView, blend);
+            }
+
+            var pivot = target.position + Vector3.up * framingHeight;
             var rotation = Quaternion.Euler(pitch, yaw, 0f);
-            var desired = pivot - rotation * Vector3.forward * distance;
+            var desired = pivot - rotation * Vector3.forward * framingDistance;
 
             transform.position = Vector3.SmoothDamp(transform.position, desired, ref velocity, 0.09f);
             transform.rotation = Quaternion.LookRotation(pivot - transform.position, Vector3.up);

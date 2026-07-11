@@ -20,6 +20,7 @@ namespace YukazeRanch
 
         private RanchGameManager game;
         private Coroutine messageRoutine;
+        private bool touchMode;
 
         public void Configure(
             Text timer,
@@ -61,9 +62,9 @@ namespace YukazeRanch
             }
             if (touchControls != null)
             {
-                var touchMode = Application.isMobilePlatform || (Input.touchSupported && Screen.width < 900);
+                touchMode = Application.isMobilePlatform || (Input.touchSupported && Screen.width < 900);
                 touchControls.SetActive(touchMode);
-                ApplyResponsiveLayout(touchMode && Screen.width < 700);
+                ApplyResponsiveLayout(touchMode && Screen.height > Screen.width);
             }
         }
 
@@ -145,7 +146,7 @@ namespace YukazeRanch
 
             promptPanel.SetActive(true);
             var inputLabel = enabled
-                ? (hold ? "E 長押し" : "E")
+                ? (touchMode ? (hold ? "長押し" : "タップ") : (hold ? "E 長押し" : "E"))
                 : "...";
             promptText.text = $"{inputLabel}   {prompt}";
             promptText.color = enabled

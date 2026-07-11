@@ -10,6 +10,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
@@ -23,6 +24,7 @@ namespace YukazeRanch.Editor
         private const string DoorPath = "Assets/Art/YukazeBarnDoor.fbx";
         private const string MaterialDirectory = "Assets/Materials";
         private const string MobilePipelinePath = "Assets/Settings/Mobile_RPAsset.asset";
+        private const string PostProcessProfilePath = "Assets/Settings/YukazeSunsetProfile.asset";
         private const string WebGlTemplate = "PROJECT:YukazeRanch";
         private const string UiFontPath = "Assets/Fonts/KosugiMaru-Regular.ttf";
         private static Font uiFont;
@@ -56,20 +58,21 @@ namespace YukazeRanch.Editor
                 ConfigureModelImporter(DoorPath);
 
                 var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-                ConfigureRenderSettings();
-
                 var world = new GameObject("Yukaze Ranch World");
+                var sun = CreateLighting(world.transform);
+                ConfigureRenderSettings(sun);
+
                 var environment = InstantiateModel(EnvironmentPath, "Imported Ranch Environment", world.transform);
                 var materialMap = new Dictionary<Material, Material>();
                 ReplaceMaterials(environment, materialMap);
                 AddEnvironmentColliders(environment);
                 SetStaticRecursively(environment);
 
-                var sun = CreateLighting(world.transform);
                 var barnDoor = CreateBarnDoor(world.transform, materialMap);
                 var hud = CreateHud();
                 var player = CreatePlayer(world.transform, hud, materialMap);
                 var sceneCamera = CreateCamera(player.transform, world.transform);
+                CreatePostProcessing(world.transform);
                 player.Configure(sceneCamera.transform, player.GetComponentInChildren<SimpleResidentAnimator>(), hud);
 
                 CreateFarmChores(world.transform, materialMap);
@@ -345,26 +348,29 @@ namespace YukazeRanch.Editor
             sunObject.transform.rotation = Quaternion.Euler(34f, -38f, 0f);
             var light = sunObject.AddComponent<Light>();
             light.type = LightType.Directional;
-            light.color = new Color(1f, 0.89f, 0.70f);
-            light.intensity = 1.25f;
+            light.color = new Color(1f, 0.86f, 0.68f);
+            light.intensity = 1.08f;
             light.shadows = LightShadows.None;
             RenderSettings.sun = light;
             return light;
         }
 
-        private static void ConfigureRenderSettings()
+        private static void ConfigureRenderSettings(Light sun)
         {
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.46f, 0.60f, 0.68f);
-            RenderSettings.ambientEquatorColor = new Color(0.46f, 0.43f, 0.31f);
-            RenderSettings.ambientGroundColor = new Color(0.18f, 0.23f, 0.18f);
+            RenderSettings.ambientSkyColor = new Color(0.43f, 0.58f, 0.65f);
+            RenderSettings.ambientEquatorColor = new Color(0.68f, 0.53f, 0.43f);
+            RenderSettings.ambientGroundColor = new Color(0.20f, 0.28f, 0.24f);
+            RenderSettings.ambientIntensity = 1f;
+            RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
+            RenderSettings.reflectionIntensity = 0.5f;
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
-            RenderSettings.fogStartDistance = 28f;
-            RenderSettings.fogEndDistance = 74f;
-            RenderSettings.fogColor = new Color(0.52f, 0.68f, 0.76f);
+            RenderSettings.fogStartDistance = 34f;
+            RenderSettings.fogEndDistance = 86f;
+            RenderSettings.fogColor = new Color(0.70f, 0.63f, 0.57f);
 
-            var shader = Shader.Find("Skybox/Procedural");
+            var shader = Shader.Find("Yukaze/Sunset Skybox");
             if (shader == null)
             {
                 return;
@@ -376,11 +382,78 @@ namespace YukazeRanch.Editor
                 skybox = new Material(shader) { name = "YukazeSkybox" };
                 AssetDatabase.CreateAsset(skybox, path);
             }
-            skybox.SetColor("_SkyTint", new Color(0.48f, 0.70f, 0.82f));
-            skybox.SetColor("_GroundColor", new Color(0.30f, 0.28f, 0.20f));
-            skybox.SetFloat("_AtmosphereThickness", 0.75f);
-            skybox.SetFloat("_Exposure", 1.08f);
+            else
+            {
+                skybox.shader = shader;
+            }
+            skybox.SetColor("_ZenithColor", new Color(0.23f, 0.41f, 0.56f));
+            skybox.SetColor("_UpperColor", new Color(0.46f, 0.66f, 0.73f));
+            skybox.SetColor("_HorizonColor", new Color(0.95f, 0.61f, 0.47f));
+            skybox.SetColor("_GroundColor", new Color(0.25f, 0.34f, 0.30f));
+            skybox.SetColor("_SunColor", new Color(1f, 0.83f, 0.52f, 0f));
+            skybox.SetVector("_SunDirection", new Vector3(0.42f, 0.18f, -0.89f).normalized);
+            skybox.SetFloat("_SunSize", 0.0035f);
+            skybox.SetFloat("_SunSoftness", 0.003f);
+            skybox.SetFloat("_Exposure", 1f);
+            EditorUtility.SetDirty(skybox);
             RenderSettings.skybox = skybox;
+            DynamicGI.UpdateEnvironment();
+        }
+
+        private static void CreatePostProcessing(Transform parent)
+        {
+            var volumeObject = new GameObject("Sunset Color Grade");
+            volumeObject.transform.SetParent(parent, false);
+            var volume = volumeObject.AddComponent<Volume>();
+            volume.isGlobal = true;
+            volume.priority = 10f;
+
+            var profile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(PostProcessProfilePath);
+            if (profile == null)
+            {
+                profile = ScriptableObject.CreateInstance<VolumeProfile>();
+                profile.name = "Yukaze Sunset Profile";
+                AssetDatabase.CreateAsset(profile, PostProcessProfilePath);
+            }
+
+            if (!profile.TryGet(out ColorAdjustments color))
+            {
+                color = profile.Add<ColorAdjustments>();
+            }
+            color.active = true;
+            color.postExposure.Override(0.05f);
+            color.contrast.Override(5f);
+            color.colorFilter.Override(new Color(1f, 0.985f, 0.95f));
+            color.saturation.Override(-10f);
+
+            if (!profile.TryGet(out WhiteBalance whiteBalance))
+            {
+                whiteBalance = profile.Add<WhiteBalance>();
+            }
+            whiteBalance.active = true;
+            whiteBalance.temperature.Override(4f);
+            whiteBalance.tint.Override(-2f);
+
+            if (!profile.TryGet(out Tonemapping tonemapping))
+            {
+                tonemapping = profile.Add<Tonemapping>();
+            }
+            tonemapping.active = true;
+            tonemapping.mode.Override(TonemappingMode.Neutral);
+
+            if (!profile.TryGet(out Vignette vignette))
+            {
+                vignette = profile.Add<Vignette>();
+            }
+            vignette.active = true;
+            vignette.color.Override(new Color(0.045f, 0.08f, 0.07f));
+            vignette.center.Override(new Vector2(0.5f, 0.52f));
+            vignette.intensity.Override(0.13f);
+            vignette.smoothness.Override(0.42f);
+            vignette.rounded.Override(true);
+
+            volume.sharedProfile = profile;
+            EditorUtility.SetDirty(profile);
         }
 
         private static RanchDoorController CreateBarnDoor(Transform parent, IDictionary<Material, Material> materials)
@@ -427,9 +500,12 @@ namespace YukazeRanch.Editor
             camera.fieldOfView = 56f;
             camera.nearClipPlane = 0.08f;
             camera.farClipPlane = 120f;
-            camera.allowHDR = false;
+            camera.allowHDR = true;
+            var cameraData = camera.GetUniversalAdditionalCameraData();
+            cameraData.renderPostProcessing = true;
+            cameraData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
             var rig = cameraObject.AddComponent<RanchCameraRig>();
-            rig.Configure(player, 9.2f, 2.35f, 145f, 24f);
+            rig.Configure(player, 9.2f, 2.35f, 145f, 20f);
             cameraObject.AddComponent<AudioListener>();
             return camera;
         }
@@ -724,7 +800,7 @@ namespace YukazeRanch.Editor
             var joystick = joystickBase.AddComponent<RanchVirtualJoystick>();
             joystick.Configure(joystickBase.GetComponent<RectTransform>(), knob.GetComponent<RectTransform>(), 58f);
 
-            var action = CreateUiButton(root.transform, "Action", "E", new Vector2(-58f, 64f), new Vector2(112f, 112f), new Color(0.72f, 0.55f, 0.27f, 0.84f), ink);
+            var action = CreateUiButton(root.transform, "Action", "調べる", new Vector2(-42f, 58f), new Vector2(124f, 112f), new Color(0.72f, 0.55f, 0.27f, 0.84f), ink);
             var actionRect = action.GetComponent<RectTransform>();
             actionRect.anchorMin = new Vector2(1f, 0f);
             actionRect.anchorMax = new Vector2(1f, 0f);
@@ -732,7 +808,7 @@ namespace YukazeRanch.Editor
             var actionTouch = action.gameObject.AddComponent<RanchTouchAction>();
             actionTouch.Configure(false);
 
-            var sprint = CreateUiButton(root.transform, "Sprint", ">>", new Vector2(-190f, 54f), new Vector2(90f, 72f), new Color(0.16f, 0.32f, 0.27f, 0.74f), ink);
+            var sprint = CreateUiButton(root.transform, "Sprint", "走る", new Vector2(-188f, 54f), new Vector2(96f, 76f), new Color(0.16f, 0.32f, 0.27f, 0.74f), ink);
             var sprintRect = sprint.GetComponent<RectTransform>();
             sprintRect.anchorMin = new Vector2(1f, 0f);
             sprintRect.anchorMax = new Vector2(1f, 0f);
@@ -828,7 +904,7 @@ namespace YukazeRanch.Editor
             PlayerSettings.SetScriptingBackend(BuildTargetGroup.WebGL, ScriptingImplementation.IL2CPP);
             PlayerSettings.SetManagedStrippingLevel(BuildTargetGroup.WebGL, ManagedStrippingLevel.Low);
             QualitySettings.vSyncCount = 0;
-            QualitySettings.shadows = ShadowQuality.Disable;
+            QualitySettings.shadows = UnityEngine.ShadowQuality.Disable;
             QualitySettings.antiAliasing = 0;
             QualitySettings.shadowDistance = 45f;
         }
