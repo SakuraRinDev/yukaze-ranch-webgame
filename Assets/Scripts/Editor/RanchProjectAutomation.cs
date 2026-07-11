@@ -10,6 +10,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
@@ -23,6 +24,9 @@ namespace YukazeRanch.Editor
         private const string DoorPath = "Assets/Art/YukazeBarnDoor.fbx";
         private const string MaterialDirectory = "Assets/Materials";
         private const string MobilePipelinePath = "Assets/Settings/Mobile_RPAsset.asset";
+        private const string DesktopPipelinePath = "Assets/Settings/PC_RPAsset.asset";
+        private const string GlobalPipelineSettingsPath = "Assets/Settings/UniversalRenderPipelineGlobalSettings.asset";
+        private const string PostProcessProfilePath = "Assets/Settings/YukazeSunsetProfile.asset";
         private const string WebGlTemplate = "PROJECT:YukazeRanch";
         private const string UiFontPath = "Assets/Fonts/KosugiMaru-Regular.ttf";
         private static Font uiFont;
@@ -56,20 +60,21 @@ namespace YukazeRanch.Editor
                 ConfigureModelImporter(DoorPath);
 
                 var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-                ConfigureRenderSettings();
-
                 var world = new GameObject("Yukaze Ranch World");
+                var sun = CreateLighting(world.transform);
+                ConfigureRenderSettings(sun);
+
                 var environment = InstantiateModel(EnvironmentPath, "Imported Ranch Environment", world.transform);
                 var materialMap = new Dictionary<Material, Material>();
                 ReplaceMaterials(environment, materialMap);
                 AddEnvironmentColliders(environment);
                 SetStaticRecursively(environment);
 
-                var sun = CreateLighting(world.transform);
                 var barnDoor = CreateBarnDoor(world.transform, materialMap);
                 var hud = CreateHud();
                 var player = CreatePlayer(world.transform, hud, materialMap);
                 var sceneCamera = CreateCamera(player.transform, world.transform);
+                CreatePostProcessing(world.transform);
                 player.Configure(sceneCamera.transform, player.GetComponentInChildren<SimpleResidentAnimator>(), hud);
 
                 CreateFarmChores(world.transform, materialMap);
@@ -78,7 +83,8 @@ namespace YukazeRanch.Editor
 
                 var gameObject = new GameObject("Ranch Game Manager");
                 var manager = gameObject.AddComponent<RanchGameManager>();
-                manager.Configure(hud, player, barnDoor, sun, 180f);
+                gameObject.AddComponent<RanchFeedback>();
+                manager.Configure(hud, player, barnDoor, sun, 150f);
 
                 Physics.SyncTransforms();
                 EditorSceneManager.MarkSceneDirty(scene);
@@ -345,26 +351,29 @@ namespace YukazeRanch.Editor
             sunObject.transform.rotation = Quaternion.Euler(34f, -38f, 0f);
             var light = sunObject.AddComponent<Light>();
             light.type = LightType.Directional;
-            light.color = new Color(1f, 0.89f, 0.70f);
-            light.intensity = 1.25f;
+            light.color = new Color(1f, 0.86f, 0.68f);
+            light.intensity = 1.08f;
             light.shadows = LightShadows.None;
             RenderSettings.sun = light;
             return light;
         }
 
-        private static void ConfigureRenderSettings()
+        private static void ConfigureRenderSettings(Light sun)
         {
             RenderSettings.ambientMode = AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.46f, 0.60f, 0.68f);
-            RenderSettings.ambientEquatorColor = new Color(0.46f, 0.43f, 0.31f);
-            RenderSettings.ambientGroundColor = new Color(0.18f, 0.23f, 0.18f);
+            RenderSettings.ambientSkyColor = new Color(0.43f, 0.58f, 0.65f);
+            RenderSettings.ambientEquatorColor = new Color(0.68f, 0.53f, 0.43f);
+            RenderSettings.ambientGroundColor = new Color(0.20f, 0.28f, 0.24f);
+            RenderSettings.ambientIntensity = 1f;
+            RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
+            RenderSettings.reflectionIntensity = 0.5f;
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.Linear;
-            RenderSettings.fogStartDistance = 28f;
-            RenderSettings.fogEndDistance = 74f;
-            RenderSettings.fogColor = new Color(0.52f, 0.68f, 0.76f);
+            RenderSettings.fogStartDistance = 34f;
+            RenderSettings.fogEndDistance = 86f;
+            RenderSettings.fogColor = new Color(0.70f, 0.63f, 0.57f);
 
-            var shader = Shader.Find("Skybox/Procedural");
+            var shader = Shader.Find("Yukaze/Sunset Skybox");
             if (shader == null)
             {
                 return;
@@ -376,11 +385,80 @@ namespace YukazeRanch.Editor
                 skybox = new Material(shader) { name = "YukazeSkybox" };
                 AssetDatabase.CreateAsset(skybox, path);
             }
-            skybox.SetColor("_SkyTint", new Color(0.48f, 0.70f, 0.82f));
-            skybox.SetColor("_GroundColor", new Color(0.30f, 0.28f, 0.20f));
-            skybox.SetFloat("_AtmosphereThickness", 0.75f);
-            skybox.SetFloat("_Exposure", 1.08f);
+            else
+            {
+                skybox.shader = shader;
+            }
+            skybox.SetColor("_ZenithColor", new Color(0.23f, 0.41f, 0.56f));
+            skybox.SetColor("_UpperColor", new Color(0.46f, 0.66f, 0.73f));
+            skybox.SetColor("_HorizonColor", new Color(0.95f, 0.61f, 0.47f));
+            skybox.SetColor("_GroundColor", new Color(0.25f, 0.34f, 0.30f));
+            skybox.SetColor("_SunColor", new Color(1f, 0.83f, 0.52f, 0f));
+            skybox.SetVector("_SunDirection", new Vector3(0.42f, 0.18f, -0.89f).normalized);
+            skybox.SetFloat("_SunSize", 0.0035f);
+            skybox.SetFloat("_SunSoftness", 0.003f);
+            skybox.SetFloat("_Exposure", 1f);
+            EditorUtility.SetDirty(skybox);
             RenderSettings.skybox = skybox;
+            DynamicGI.UpdateEnvironment();
+        }
+
+        private static void CreatePostProcessing(Transform parent)
+        {
+            var volumeObject = new GameObject("Sunset Color Grade");
+            volumeObject.transform.SetParent(parent, false);
+            var volume = volumeObject.AddComponent<Volume>();
+            volume.isGlobal = true;
+            volume.priority = 10f;
+
+            var profile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(PostProcessProfilePath);
+            if (profile == null)
+            {
+                profile = ScriptableObject.CreateInstance<VolumeProfile>();
+                profile.name = "Yukaze Sunset Profile";
+                AssetDatabase.CreateAsset(profile, PostProcessProfilePath);
+            }
+            profile.components.RemoveAll(component => component == null);
+
+            var color = GetOrAddVolumeComponent<ColorAdjustments>(profile);
+            color.active = true;
+            color.postExposure.Override(0.05f);
+            color.contrast.Override(5f);
+            color.colorFilter.Override(new Color(1f, 0.985f, 0.95f));
+            color.saturation.Override(-10f);
+
+            var whiteBalance = GetOrAddVolumeComponent<WhiteBalance>(profile);
+            whiteBalance.active = true;
+            whiteBalance.temperature.Override(4f);
+            whiteBalance.tint.Override(-2f);
+
+            var tonemapping = GetOrAddVolumeComponent<Tonemapping>(profile);
+            tonemapping.active = true;
+            tonemapping.mode.Override(TonemappingMode.Neutral);
+
+            var vignette = GetOrAddVolumeComponent<Vignette>(profile);
+            vignette.active = true;
+            vignette.color.Override(new Color(0.045f, 0.08f, 0.07f));
+            vignette.center.Override(new Vector2(0.5f, 0.52f));
+            vignette.intensity.Override(0.13f);
+            vignette.smoothness.Override(0.42f);
+            vignette.rounded.Override(true);
+
+            volume.sharedProfile = profile;
+            EditorUtility.SetDirty(profile);
+        }
+
+        private static T GetOrAddVolumeComponent<T>(VolumeProfile profile) where T : VolumeComponent
+        {
+            if (profile.TryGet(out T component))
+            {
+                return component;
+            }
+
+            component = profile.Add<T>();
+            AssetDatabase.AddObjectToAsset(component, profile);
+            EditorUtility.SetDirty(component);
+            return component;
         }
 
         private static RanchDoorController CreateBarnDoor(Transform parent, IDictionary<Material, Material> materials)
@@ -427,9 +505,12 @@ namespace YukazeRanch.Editor
             camera.fieldOfView = 56f;
             camera.nearClipPlane = 0.08f;
             camera.farClipPlane = 120f;
-            camera.allowHDR = false;
+            camera.allowHDR = true;
+            var cameraData = camera.GetUniversalAdditionalCameraData();
+            cameraData.renderPostProcessing = true;
+            cameraData.antialiasing = AntialiasingMode.FastApproximateAntialiasing;
             var rig = cameraObject.AddComponent<RanchCameraRig>();
-            rig.Configure(player, 9.2f, 2.35f, 145f, 24f);
+            rig.Configure(player, 9.2f, 2.35f, 145f, 20f);
             cameraObject.AddComponent<AudioListener>();
             return camera;
         }
@@ -449,6 +530,7 @@ namespace YukazeRanch.Editor
             var blueMarker = CreateGameMaterial("Water Marker", new Color(0.28f, 0.76f, 0.92f), true);
             var greenMarker = CreateGameMaterial("Cow Marker", new Color(0.48f, 0.82f, 0.42f), true);
             var homeMarker = CreateGameMaterial("Home Marker", new Color(1f, 0.86f, 0.55f), true);
+            var sunDropMaterial = CreateGameMaterial("Sun Drop", new Color(1f, 0.78f, 0.30f), true);
 
             var hayPositions = new[]
             {
@@ -465,6 +547,7 @@ namespace YukazeRanch.Editor
             CreatePumpChore(chores.transform, metalMaterial, waterMaterial, blueMarker);
             CreateCowChore(chores.transform, greenMarker);
             CreateDoorChore(chores.transform, homeMarker);
+            CreateBonusPickups(chores.transform, sunDropMaterial);
         }
 
         private static void CreateHayChore(
@@ -546,6 +629,40 @@ namespace YukazeRanch.Editor
             var marker = CreateMarker(root.transform, markerMaterial, 2.05f);
             var interactable = root.AddComponent<RanchInteractable>();
             interactable.Configure(RanchInteractionKind.Door, 7, 0.35f, marker, null, Array.Empty<Renderer>());
+        }
+
+        private static void CreateBonusPickups(Transform parent, Material material)
+        {
+            var positions = new[]
+            {
+                new Vector3(-5.9f, 0.65f, 4.7f),
+                new Vector3(2.7f, 0.72f, 4.9f),
+                new Vector3(7.8f, 0.70f, 1.4f),
+                new Vector3(6.9f, 0.76f, -5.5f),
+                new Vector3(-4.9f, 0.68f, -6.2f),
+                new Vector3(-7.7f, 0.72f, -1.1f)
+            };
+
+            for (var index = 0; index < positions.Length; index++)
+            {
+                var root = new GameObject($"Sun Drop {index + 1}");
+                root.transform.SetParent(parent, false);
+                root.transform.position = positions[index];
+                var visual = CreatePrimitive(
+                    PrimitiveType.Cube,
+                    "Sun Drop Glow",
+                    root.transform,
+                    new Vector3(0f, 0.55f, 0f),
+                    Vector3.one * 0.28f,
+                    material);
+                visual.transform.localRotation = Quaternion.Euler(35f, 45f, 35f);
+                var trigger = root.AddComponent<SphereCollider>();
+                trigger.isTrigger = true;
+                trigger.center = new Vector3(0f, 0.55f, 0f);
+                trigger.radius = 0.72f;
+                var pickup = root.AddComponent<RanchBonusPickup>();
+                pickup.Configure(index, visual.transform);
+            }
         }
 
         private static void CreateHomeTrigger(Transform parent)
@@ -661,6 +778,20 @@ namespace YukazeRanch.Editor
             CreateUiText(timerPanel.transform, "Label", "SUNSET", 12, FontStyle.Bold, TextAnchor.UpperCenter, new Vector2(0f, -10f), new Vector2(190f, 20f), new Color(0.82f, 0.66f, 0.38f));
             var timer = CreateUiText(timerPanel.transform, "Timer", "03:00", 30, FontStyle.Bold, TextAnchor.UpperCenter, new Vector2(0f, -31f), new Vector2(190f, 40f), ink);
 
+            var scorePanel = CreateUiPanel(canvasObject.transform, "Score Panel", new Vector2(-24f, -126f), new Vector2(220f, 94f), new Vector2(1f, 1f), new Color(0.055f, 0.085f, 0.075f, 0.82f));
+            var score = CreateUiText(scorePanel.transform, "Score", "SCORE  000000", 22, FontStyle.Bold, TextAnchor.UpperCenter, new Vector2(0f, -10f), new Vector2(194f, 30f), ink);
+            var flow = CreateUiText(scorePanel.transform, "Flow", "FLOW  READY", 16, FontStyle.Bold, TextAnchor.UpperCenter, new Vector2(0f, -43f), new Vector2(194f, 24f), new Color(0.74f, 0.80f, 0.73f));
+            var flowBack = CreateUiPanel(scorePanel.transform, "Flow Back", new Vector2(0f, 11f), new Vector2(184f, 5f), new Vector2(0.5f, 0f), new Color(1f, 1f, 1f, 0.12f));
+            var flowFillObject = CreateUiPanel(flowBack.transform, "Flow Fill", Vector2.zero, Vector2.zero, new Vector2(0.5f, 0.5f), line);
+            var flowFill = flowFillObject.GetComponent<Image>();
+            var flowFillRect = flowFillObject.GetComponent<RectTransform>();
+            flowFillRect.anchorMin = Vector2.zero;
+            flowFillRect.anchorMax = Vector2.one;
+            flowFillRect.offsetMin = Vector2.zero;
+            flowFillRect.offsetMax = Vector2.zero;
+            flowFill.type = Image.Type.Filled;
+            flowFill.fillMethod = Image.FillMethod.Horizontal;
+
             var promptPanel = CreateUiPanel(canvasObject.transform, "Prompt Panel", new Vector2(0f, 72f), new Vector2(620f, 86f), new Vector2(0.5f, 0f), panel);
             var prompt = CreateUiText(promptPanel.transform, "Prompt", string.Empty, 20, FontStyle.Bold, TextAnchor.MiddleCenter, new Vector2(0f, 8f), new Vector2(574f, 54f), ink);
             var progressBack = CreateUiPanel(promptPanel.transform, "Progress Back", new Vector2(0f, 9f), new Vector2(574f, 5f), new Vector2(0.5f, 0f), new Color(1f, 1f, 1f, 0.14f));
@@ -677,6 +808,31 @@ namespace YukazeRanch.Editor
             var messagePanel = CreateUiPanel(canvasObject.transform, "Message Panel", new Vector2(0f, -132f), new Vector2(720f, 58f), new Vector2(0.5f, 1f), new Color(0.055f, 0.085f, 0.075f, 0.80f));
             var message = CreateUiText(messagePanel.transform, "Message", string.Empty, 18, FontStyle.Normal, TextAnchor.MiddleCenter, Vector2.zero, new Vector2(680f, 48f), ink);
             var messageGroup = messagePanel.AddComponent<CanvasGroup>();
+
+            var objectivePanel = CreateUiPanel(canvasObject.transform, "Objective Indicator", Vector2.zero, new Vector2(286f, 58f), new Vector2(0.5f, 0.5f), new Color(0.035f, 0.065f, 0.055f, 0.82f));
+            var objectiveArrowText = CreateUiText(objectivePanel.transform, "Arrow", "▲", 24, FontStyle.Bold, TextAnchor.MiddleCenter, Vector2.zero, new Vector2(48f, 48f), new Color(1f, 0.78f, 0.36f));
+            var objectiveArrow = objectiveArrowText.rectTransform;
+            objectiveArrow.anchorMin = new Vector2(0f, 0.5f);
+            objectiveArrow.anchorMax = new Vector2(0f, 0.5f);
+            objectiveArrow.pivot = new Vector2(0.5f, 0.5f);
+            objectiveArrow.anchoredPosition = new Vector2(30f, 0f);
+            var objectiveLabel = CreateUiText(objectivePanel.transform, "Label", "次の仕事", 19, FontStyle.Bold, TextAnchor.MiddleLeft, Vector2.zero, Vector2.zero, ink);
+            var objectiveLabelRect = objectiveLabel.rectTransform;
+            objectiveLabelRect.anchorMin = Vector2.zero;
+            objectiveLabelRect.anchorMax = Vector2.one;
+            objectiveLabelRect.pivot = new Vector2(0.5f, 0.5f);
+            objectiveLabelRect.offsetMin = new Vector2(60f, 0f);
+            objectiveLabelRect.offsetMax = new Vector2(-12f, 0f);
+            objectivePanel.SetActive(false);
+
+            var reward = CreateUiText(canvasObject.transform, "Reward Pop", string.Empty, 28, FontStyle.Bold, TextAnchor.MiddleCenter, Vector2.zero, new Vector2(640f, 90f), new Color(1f, 0.86f, 0.49f));
+            var rewardRect = reward.rectTransform;
+            rewardRect.anchorMin = new Vector2(0.5f, 0.5f);
+            rewardRect.anchorMax = new Vector2(0.5f, 0.5f);
+            rewardRect.pivot = new Vector2(0.5f, 0.5f);
+            rewardRect.anchoredPosition = new Vector2(0f, 95f);
+            var rewardGroup = reward.gameObject.AddComponent<CanvasGroup>();
+            rewardGroup.alpha = 0f;
 
             var help = CreateUiText(canvasObject.transform, "Controls", "WASD 移動   SHIFT 走る   右ドラッグ 視点   E 調べる   R リトライ", 16, FontStyle.Normal, TextAnchor.LowerCenter, new Vector2(0f, 18f), new Vector2(900f, 34f), new Color(1f, 1f, 1f, 0.82f));
             var helpRect = help.GetComponent<RectTransform>();
@@ -695,13 +851,33 @@ namespace YukazeRanch.Editor
             var restartButton = CreateUiButton(result.transform, "Restart Button", "もう一度", new Vector2(0f, -110f), new Vector2(220f, 58f), line, ink);
             UnityEventTools.AddPersistentListener(restartButton.onClick, hud.RestartGame);
 
-            var touchRoot = CreateTouchControls(canvasObject.transform, ink);
-            hud.Configure(timer, checklist, promptPanel, prompt, progress, message, messageGroup, result, resultTitle, resultBody, touchRoot);
+            var touchRoot = CreateTouchControls(canvasObject.transform, ink, out var dashCooldownFill);
+            hud.Configure(
+                timer,
+                checklist,
+                promptPanel,
+                prompt,
+                progress,
+                message,
+                messageGroup,
+                result,
+                resultTitle,
+                resultBody,
+                touchRoot,
+                score,
+                flow,
+                flowFill,
+                objectivePanel.GetComponent<RectTransform>(),
+                objectiveArrow,
+                objectiveLabel,
+                reward,
+                rewardGroup,
+                dashCooldownFill);
             result.SetActive(false);
             return hud;
         }
 
-        private static GameObject CreateTouchControls(Transform parent, Color ink)
+        private static GameObject CreateTouchControls(Transform parent, Color ink, out Image dashCooldownFill)
         {
             var root = new GameObject("Touch Controls", typeof(RectTransform));
             root.transform.SetParent(parent, false);
@@ -724,7 +900,7 @@ namespace YukazeRanch.Editor
             var joystick = joystickBase.AddComponent<RanchVirtualJoystick>();
             joystick.Configure(joystickBase.GetComponent<RectTransform>(), knob.GetComponent<RectTransform>(), 58f);
 
-            var action = CreateUiButton(root.transform, "Action", "E", new Vector2(-58f, 64f), new Vector2(112f, 112f), new Color(0.72f, 0.55f, 0.27f, 0.84f), ink);
+            var action = CreateUiButton(root.transform, "Action", "調べる", new Vector2(-42f, 58f), new Vector2(124f, 112f), new Color(0.72f, 0.55f, 0.27f, 0.84f), ink);
             var actionRect = action.GetComponent<RectTransform>();
             actionRect.anchorMin = new Vector2(1f, 0f);
             actionRect.anchorMax = new Vector2(1f, 0f);
@@ -732,13 +908,27 @@ namespace YukazeRanch.Editor
             var actionTouch = action.gameObject.AddComponent<RanchTouchAction>();
             actionTouch.Configure(false);
 
-            var sprint = CreateUiButton(root.transform, "Sprint", ">>", new Vector2(-190f, 54f), new Vector2(90f, 72f), new Color(0.16f, 0.32f, 0.27f, 0.74f), ink);
+            var sprint = CreateUiButton(root.transform, "Sprint", "ダッシュ", new Vector2(-188f, 54f), new Vector2(104f, 82f), new Color(0.16f, 0.32f, 0.27f, 0.80f), ink);
             var sprintRect = sprint.GetComponent<RectTransform>();
             sprintRect.anchorMin = new Vector2(1f, 0f);
             sprintRect.anchorMax = new Vector2(1f, 0f);
             sprintRect.pivot = new Vector2(1f, 0f);
             var sprintTouch = sprint.gameObject.AddComponent<RanchTouchAction>();
             sprintTouch.Configure(true);
+            var cooldownObject = CreateUiPanel(sprint.transform, "Cooldown", Vector2.zero, Vector2.zero, new Vector2(0.5f, 0.5f), new Color(0.02f, 0.035f, 0.03f, 0.68f));
+            var cooldownRect = cooldownObject.GetComponent<RectTransform>();
+            cooldownRect.anchorMin = Vector2.zero;
+            cooldownRect.anchorMax = Vector2.one;
+            cooldownRect.offsetMin = Vector2.zero;
+            cooldownRect.offsetMax = Vector2.zero;
+            cooldownRect.SetAsFirstSibling();
+            dashCooldownFill = cooldownObject.GetComponent<Image>();
+            dashCooldownFill.raycastTarget = false;
+            dashCooldownFill.type = Image.Type.Filled;
+            dashCooldownFill.fillMethod = Image.FillMethod.Radial360;
+            dashCooldownFill.fillOrigin = 2;
+            dashCooldownFill.fillClockwise = false;
+            cooldownObject.SetActive(false);
             return root;
         }
 
@@ -828,7 +1018,7 @@ namespace YukazeRanch.Editor
             PlayerSettings.SetScriptingBackend(BuildTargetGroup.WebGL, ScriptingImplementation.IL2CPP);
             PlayerSettings.SetManagedStrippingLevel(BuildTargetGroup.WebGL, ManagedStrippingLevel.Low);
             QualitySettings.vSyncCount = 0;
-            QualitySettings.shadows = ShadowQuality.Disable;
+            QualitySettings.shadows = UnityEngine.ShadowQuality.Disable;
             QualitySettings.antiAliasing = 0;
             QualitySettings.shadowDistance = 45f;
         }
@@ -844,6 +1034,8 @@ namespace YukazeRanch.Editor
             var serializedAsset = new SerializedObject(pipelineAsset);
             var renderScale = serializedAsset.FindProperty("m_RenderScale");
             var upscalingFilter = serializedAsset.FindProperty("m_UpscalingFilter");
+            var defaultVolumeProfile = serializedAsset.FindProperty("m_VolumeProfile");
+            var sunsetProfile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(PostProcessProfilePath);
             if (renderScale != null)
             {
                 renderScale.floatValue = 1f;
@@ -852,8 +1044,56 @@ namespace YukazeRanch.Editor
             {
                 upscalingFilter.intValue = 1;
             }
+            if (defaultVolumeProfile != null && sunsetProfile != null)
+            {
+                defaultVolumeProfile.objectReferenceValue = sunsetProfile;
+            }
             serializedAsset.ApplyModifiedPropertiesWithoutUndo();
             EditorUtility.SetDirty(pipelineAsset);
+
+            AssignPipelineDefaultVolumeProfile(DesktopPipelinePath, sunsetProfile);
+            AssignGlobalDefaultVolumeProfile(sunsetProfile);
+        }
+
+        private static void AssignPipelineDefaultVolumeProfile(string assetPath, VolumeProfile profile)
+        {
+            var pipelineAsset = AssetDatabase.LoadMainAssetAtPath(assetPath);
+            if (pipelineAsset == null || profile == null)
+            {
+                return;
+            }
+
+            var serializedAsset = new SerializedObject(pipelineAsset);
+            var defaultVolumeProfile = serializedAsset.FindProperty("m_VolumeProfile");
+            if (defaultVolumeProfile == null)
+            {
+                return;
+            }
+
+            defaultVolumeProfile.objectReferenceValue = profile;
+            serializedAsset.ApplyModifiedPropertiesWithoutUndo();
+            EditorUtility.SetDirty(pipelineAsset);
+        }
+
+        private static void AssignGlobalDefaultVolumeProfile(VolumeProfile profile)
+        {
+            var globalSettings = AssetDatabase.LoadMainAssetAtPath(GlobalPipelineSettingsPath);
+            if (globalSettings == null || profile == null)
+            {
+                return;
+            }
+
+            var serializedSettings = new SerializedObject(globalSettings);
+            var iterator = serializedSettings.GetIterator();
+            while (iterator.Next(true))
+            {
+                if (iterator.name == "m_VolumeProfile" && iterator.propertyType == SerializedPropertyType.ObjectReference)
+                {
+                    iterator.objectReferenceValue = profile;
+                }
+            }
+            serializedSettings.ApplyModifiedPropertiesWithoutUndo();
+            EditorUtility.SetDirty(globalSettings);
         }
 
         private static List<string> CollectValidationChecks()
@@ -868,6 +1108,8 @@ namespace YukazeRanch.Editor
             checks.Add(UnityEngine.Object.FindFirstObjectByType<RanchGameManager>() != null ? "PASS game manager" : "FAIL game manager");
             checks.Add(UnityEngine.Object.FindFirstObjectByType<RanchHomeTrigger>() != null ? "PASS home trigger" : "FAIL home trigger");
             checks.Add(UnityEngine.Object.FindObjectsByType<RanchInteractable>(FindObjectsSortMode.None).Length == 7 ? "PASS seven interactables" : "FAIL interactable count");
+            checks.Add(UnityEngine.Object.FindObjectsByType<RanchBonusPickup>(FindObjectsSortMode.None).Length == 6 ? "PASS six sun drops" : "FAIL sun drop count");
+            checks.Add(UnityEngine.Object.FindFirstObjectByType<RanchFeedback>() != null ? "PASS game feedback" : "FAIL game feedback");
             checks.Add(Camera.main != null ? "PASS main camera" : "FAIL main camera");
             checks.Add(EditorBuildSettings.scenes.Any(scene => scene.enabled && scene.path == ScenePath) ? "PASS build scene" : "FAIL build scene");
             return checks;

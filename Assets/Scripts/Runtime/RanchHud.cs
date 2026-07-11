@@ -17,9 +17,24 @@ namespace YukazeRanch
         [SerializeField] private Text resultTitle;
         [SerializeField] private Text resultBody;
         [SerializeField] private GameObject touchControls;
+        [SerializeField] private Text scoreText;
+        [SerializeField] private Text flowText;
+        [SerializeField] private Image flowProgress;
+        [SerializeField] private RectTransform objectiveIndicator;
+        [SerializeField] private RectTransform objectiveArrow;
+        [SerializeField] private Text objectiveText;
+        [SerializeField] private Text rewardText;
+        [SerializeField] private CanvasGroup rewardGroup;
+        [SerializeField] private Image dashCooldownFill;
+        [SerializeField] private Text dashLabel;
 
         private RanchGameManager game;
         private Coroutine messageRoutine;
+        private Coroutine rewardRoutine;
+        private bool touchMode;
+        private float objectiveSuppressedUntil;
+        private int lastScreenWidth;
+        private int lastScreenHeight;
 
         public void Configure(
             Text timer,
@@ -32,7 +47,16 @@ namespace YukazeRanch
             GameObject resultRoot,
             Text title,
             Text body,
-            GameObject touchRoot)
+            GameObject touchRoot,
+            Text score,
+            Text flow,
+            Image flowBar,
+            RectTransform objectiveRoot,
+            RectTransform arrow,
+            Text objectiveLabel,
+            Text reward,
+            CanvasGroup rewardCanvasGroup,
+            Image dashFill)
         {
             timerText = timer;
             checklistText = checklist;
@@ -45,6 +69,15 @@ namespace YukazeRanch
             resultTitle = title;
             resultBody = body;
             touchControls = touchRoot;
+            scoreText = score;
+            flowText = flow;
+            flowProgress = flowBar;
+            objectiveIndicator = objectiveRoot;
+            objectiveArrow = arrow;
+            objectiveText = objectiveLabel;
+            rewardText = reward;
+            rewardGroup = rewardCanvasGroup;
+            dashCooldownFill = dashFill;
         }
 
         public void SetGame(RanchGameManager manager)
@@ -55,39 +88,69 @@ namespace YukazeRanch
         private void Start()
         {
             HidePrompt();
+            HideObjective();
+            if (rewardGroup != null)
+            {
+                rewardGroup.alpha = 0f;
+            }
             if (resultPanel != null)
             {
                 resultPanel.SetActive(false);
             }
             if (touchControls != null)
             {
-                var touchMode = Application.isMobilePlatform || (Input.touchSupported && Screen.width < 900);
+                touchMode = Application.isMobilePlatform || (Input.touchSupported && Screen.width < 900);
                 touchControls.SetActive(touchMode);
-                ApplyResponsiveLayout(touchMode && Screen.width < 700);
+                var dashLabelTransform = touchControls.transform.Find("Sprint/Label");
+                dashLabel = dashLabelTransform != null ? dashLabelTransform.GetComponent<Text>() : null;
+                ApplyResponsiveLayout(touchMode, touchMode && Screen.height > Screen.width);
             }
+            lastScreenWidth = Screen.width;
+            lastScreenHeight = Screen.height;
         }
 
-        private void ApplyResponsiveLayout(bool compactPortrait)
+        private void Update()
+        {
+            if (Screen.width == lastScreenWidth && Screen.height == lastScreenHeight)
+            {
+                return;
+            }
+
+            lastScreenWidth = Screen.width;
+            lastScreenHeight = Screen.height;
+            ApplyResponsiveLayout(touchMode, touchMode && Screen.height > Screen.width);
+        }
+
+        private void ApplyResponsiveLayout(bool touchLayout, bool compactPortrait)
         {
             var keyboardHelp = transform.Find("Controls");
             if (keyboardHelp != null)
             {
-                keyboardHelp.gameObject.SetActive(!compactPortrait);
-            }
-            if (!compactPortrait)
-            {
-                return;
+                keyboardHelp.gameObject.SetActive(!touchLayout);
             }
 
             var scaler = GetComponent<CanvasScaler>();
             if (scaler != null)
             {
-                scaler.referenceResolution = new Vector2(720f, 1280f);
+                scaler.referenceResolution = compactPortrait
+                    ? new Vector2(720f, 1280f)
+                    : touchLayout ? new Vector2(1280f, 720f) : new Vector2(1920f, 1080f);
                 scaler.matchWidthOrHeight = 0.5f;
+            }
+
+            if (!compactPortrait)
+            {
+                SetRect(checklistText != null ? checklistText.transform.parent as RectTransform : null, new Vector2(24f, -24f), new Vector2(420f, 238f));
+                SetRect(timerText != null ? timerText.transform.parent as RectTransform : null, new Vector2(-24f, -24f), new Vector2(220f, 84f));
+                SetRect(scoreText != null ? scoreText.transform.parent as RectTransform : null, new Vector2(-24f, -126f), new Vector2(220f, 94f));
+                SetRect(promptPanel != null ? promptPanel.GetComponent<RectTransform>() : null, new Vector2(0f, 72f), new Vector2(620f, 86f));
+                SetRect(messageText != null ? messageText.transform.parent as RectTransform : null, new Vector2(0f, -132f), new Vector2(720f, 58f));
+                return;
             }
 
             SetRect(checklistText != null ? checklistText.transform.parent as RectTransform : null, new Vector2(18f, -18f), new Vector2(410f, 250f));
             SetRect(timerText != null ? timerText.transform.parent as RectTransform : null, new Vector2(-18f, -92f), new Vector2(180f, 76f));
+            SetRect(scoreText != null ? scoreText.transform.parent as RectTransform : null, new Vector2(-18f, -184f), new Vector2(180f, 92f));
             SetRect(promptPanel != null ? promptPanel.GetComponent<RectTransform>() : null, new Vector2(0f, 245f), new Vector2(600f, 88f));
             SetRect(messageText != null ? messageText.transform.parent as RectTransform : null, new Vector2(0f, -285f), new Vector2(620f, 70f));
         }
@@ -122,7 +185,9 @@ namespace YukazeRanch
             bool fence,
             bool water,
             bool cow,
-            bool home)
+            bool home,
+            int sunDrops,
+            int sunDropTotal)
         {
             if (checklistText == null)
             {
@@ -133,7 +198,96 @@ namespace YukazeRanch
                 $"{Mark(cow)} ムギに餌をあげる  干し草 {hay}/{hayRequired}\n" +
                 $"{Mark(fence)} 牧場の柵を直す\n" +
                 $"{Mark(water)} 水桶を満たす\n" +
-                $"{Mark(home)} 小屋へ帰る";
+                $"{Mark(home)} 小屋へ帰る\n" +
+                $"◇ 夕光 {sunDrops}/{sunDropTotal}  ボーナス";
+        }
+
+        public void SetRunStats(int score, int flow, float flowNormalized)
+        {
+            if (scoreText != null)
+            {
+                scoreText.text = $"SCORE  {score:000000}";
+            }
+            if (flowText != null)
+            {
+                flowText.text = flow > 0 ? $"FLOW  x{flow}" : "FLOW  READY";
+                flowText.color = flow > 0
+                    ? new Color(1f, 0.78f, 0.36f)
+                    : new Color(0.74f, 0.80f, 0.73f);
+            }
+            if (flowProgress != null)
+            {
+                flowProgress.fillAmount = Mathf.Clamp01(flowNormalized);
+            }
+        }
+
+        public void SetDashCooldown(float normalizedRemaining)
+        {
+            if (dashCooldownFill == null)
+            {
+                return;
+            }
+            dashCooldownFill.fillAmount = Mathf.Clamp01(normalizedRemaining);
+            dashCooldownFill.gameObject.SetActive(normalizedRemaining > 0.01f);
+            if (dashLabel != null)
+            {
+                dashLabel.text = normalizedRemaining > 0.01f ? "待機" : "ダッシュ";
+            }
+        }
+
+        public void SetObjective(Transform target, string label, Vector3 playerPosition, Camera worldCamera)
+        {
+            if (Time.unscaledTime < objectiveSuppressedUntil)
+            {
+                HideObjective();
+                return;
+            }
+            if (target == null || worldCamera == null || objectiveIndicator == null || objectiveText == null)
+            {
+                HideObjective();
+                return;
+            }
+
+            var canvasRect = transform as RectTransform;
+            if (canvasRect == null)
+            {
+                HideObjective();
+                return;
+            }
+
+            objectiveIndicator.gameObject.SetActive(true);
+            var worldPoint = target.position + Vector3.up * 1.45f;
+            var screenPoint = worldCamera.WorldToScreenPoint(worldPoint);
+            var direction = new Vector2(screenPoint.x - Screen.width * 0.5f, screenPoint.y - Screen.height * 0.5f);
+            if (screenPoint.z < 0f)
+            {
+                screenPoint.x = Screen.width - screenPoint.x;
+                screenPoint.y = Screen.height - screenPoint.y;
+                direction = -direction;
+            }
+
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(canvasRect, screenPoint, null, out var localPoint);
+            var halfSize = canvasRect.rect.size * 0.5f;
+            localPoint.x = Mathf.Clamp(localPoint.x, -halfSize.x + 150f, halfSize.x - 150f);
+            localPoint.y = Mathf.Clamp(localPoint.y, -halfSize.y + 235f, halfSize.y - 165f);
+            objectiveIndicator.anchoredPosition = localPoint;
+
+            if (objectiveArrow != null && direction.sqrMagnitude > 0.01f)
+            {
+                var angle = Mathf.Atan2(direction.y, direction.x) * Mathf.Rad2Deg - 90f;
+                objectiveArrow.localRotation = Quaternion.Euler(0f, 0f, angle);
+            }
+
+            var distance = Vector3.Distance(playerPosition, target.position);
+            objectiveText.text = $"{label}  {Mathf.CeilToInt(distance)}m";
+        }
+
+        public void HideObjective()
+        {
+            if (objectiveIndicator != null)
+            {
+                objectiveIndicator.gameObject.SetActive(false);
+            }
         }
 
         public void ShowPrompt(string prompt, float progress, bool enabled, bool hold)
@@ -145,7 +299,7 @@ namespace YukazeRanch
 
             promptPanel.SetActive(true);
             var inputLabel = enabled
-                ? (hold ? "E 長押し" : "E")
+                ? (touchMode ? (hold ? "長押し" : "タップ") : (hold ? "E 長押し" : "E"))
                 : "...";
             promptText.text = $"{inputLabel}   {prompt}";
             promptText.color = enabled
@@ -179,18 +333,42 @@ namespace YukazeRanch
             messageRoutine = StartCoroutine(MessageRoutine(message, duration));
         }
 
-        public void ShowWin(int score, float secondsRemaining)
+        public void ShowReward(int points, int flow, string label)
         {
+            if (rewardText == null || rewardGroup == null)
+            {
+                return;
+            }
+            if (rewardRoutine != null)
+            {
+                StopCoroutine(rewardRoutine);
+            }
+            objectiveSuppressedUntil = Time.unscaledTime + 1.05f;
+            HideObjective();
+            rewardRoutine = StartCoroutine(RewardRoutine(points, flow, label));
+        }
+
+        public void ShowWin(
+            int score,
+            float secondsRemaining,
+            string grade,
+            int bestScore,
+            int bestFlow,
+            int sunDrops,
+            int sunDropTotal,
+            bool newBest)
+        {
+            var bestLabel = newBest ? "NEW BEST" : $"BEST {bestScore:N0}";
             ShowResult(
-                "おかえりなさい",
-                $"牧場の仕事を終えて、小屋へ帰った。\nSCORE  {score:N0}   /   残り {Mathf.CeilToInt(secondsRemaining)}秒\n\nR または下のボタンでもう一度");
+                $"RANK {grade}  おかえりなさい",
+                $"SCORE  {score:N0}   {bestLabel}\n残り {Mathf.CeilToInt(secondsRemaining)}秒   FLOW x{bestFlow}   夕光 {sunDrops}/{sunDropTotal}\n\n道順を変えると、もっと上を狙える。");
         }
 
         public void ShowFail()
         {
             ShowResult(
                 "日が暮れた",
-                "まだ仕事が残っている。道順を変えて、もう一度。\n\nR または下のボタンで再挑戦");
+                $"SCORE  {(game != null ? game.Score : 0):N0}\nまだ仕事が残っている。夕光とダッシュを使い、道順を変えよう。");
         }
 
         public void RestartGame()
@@ -201,6 +379,7 @@ namespace YukazeRanch
         private void ShowResult(string title, string body)
         {
             HidePrompt();
+            HideObjective();
             if (resultPanel != null)
             {
                 resultPanel.SetActive(true);
@@ -228,6 +407,32 @@ namespace YukazeRanch
                 yield return null;
             }
             messageGroup.alpha = 0f;
+        }
+
+        private IEnumerator RewardRoutine(int points, int flow, string label)
+        {
+            rewardText.text = $"+{points:N0}   {label}\nFLOW x{flow}";
+            rewardGroup.alpha = 1f;
+            var rect = rewardText.rectTransform;
+            rect.localScale = Vector3.one * 0.72f;
+            var elapsed = 0f;
+            while (elapsed < 0.24f)
+            {
+                elapsed += Time.deltaTime;
+                var t = Mathf.Clamp01(elapsed / 0.24f);
+                rect.localScale = Vector3.one * Mathf.Lerp(0.72f, 1.08f, 1f - Mathf.Pow(1f - t, 3f));
+                yield return null;
+            }
+            yield return new WaitForSeconds(0.42f);
+            elapsed = 0f;
+            while (elapsed < 0.34f)
+            {
+                elapsed += Time.deltaTime;
+                rewardGroup.alpha = 1f - elapsed / 0.34f;
+                yield return null;
+            }
+            rewardGroup.alpha = 0f;
+            rect.localScale = Vector3.one;
         }
 
         private static string Mark(bool completed)

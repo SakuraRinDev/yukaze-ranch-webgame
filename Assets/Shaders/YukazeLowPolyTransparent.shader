@@ -28,6 +28,7 @@ Shader "Yukaze/LowPoly Transparent"
             #pragma fragment Frag
             #pragma multi_compile_fog
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
             struct Attributes
             {
@@ -62,9 +63,13 @@ Shader "Yukaze/LowPoly Transparent"
 
             half4 Frag(Varyings input) : SV_Target
             {
-                half3 lightDirection = normalize(half3(-0.42, 0.78, -0.31));
-                half diffuse = saturate(dot(normalize(input.normalWS), lightDirection));
-                half shade = lerp(1.0h, 0.65h + diffuse * 0.35h, _ShadeStrength);
+                half3 normalWS = normalize(input.normalWS);
+                Light mainLight = GetMainLight();
+                half diffuse = saturate((dot(normalWS, mainLight.direction) + 0.22h) / 1.22h);
+                half3 ambient = max(SampleSH(normalWS), 0.16h);
+                half3 direct = mainLight.color * (0.34h + diffuse * 0.66h);
+                half3 illumination = ambient * 0.85h + direct * 0.72h;
+                half3 shade = lerp(1.0h.xxx, illumination, _ShadeStrength);
                 half3 color = _BaseColor.rgb * _YukazeTint.rgb * shade * _Brightness;
                 color = MixFog(color, input.fogFactor);
                 return half4(color, _BaseColor.a);
