@@ -10,6 +10,9 @@ namespace YukazeRanch
         [SerializeField] private RanchHud hud;
         [SerializeField] private float walkSpeed = 4.2f;
         [SerializeField] private float runSpeed = 6.4f;
+        [SerializeField] private float dashSpeed = 10.5f;
+        [SerializeField] private float dashDuration = 0.32f;
+        [SerializeField] private float dashCooldown = 2.2f;
         [SerializeField] private float turnSpeed = 12f;
         [SerializeField] private float interactionRadius = 2.1f;
 
@@ -19,6 +22,9 @@ namespace YukazeRanch
         private float interactionProgress;
         private Vector3 spawnPosition;
         private bool controlsEnabled = true;
+        private float dashTimeRemaining;
+        private float dashCooldownRemaining;
+        private Vector3 lastMoveDirection;
 
         public void Configure(Transform view, SimpleResidentAnimator animator, RanchHud ranchHud)
         {
@@ -58,6 +64,10 @@ namespace YukazeRanch
         {
             controlsEnabled = enabled;
             interactionProgress = 0f;
+            if (!enabled)
+            {
+                RanchTouchInput.Reset();
+            }
         }
 
         private void UpdateMovement()
@@ -76,8 +86,28 @@ namespace YukazeRanch
             right.Normalize();
 
             var movement = forward * input.y + right * input.x;
-            var running = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift) || RanchTouchInput.SprintHeld;
-            var speed = running ? runSpeed : walkSpeed;
+            if (movement.sqrMagnitude > 0.001f)
+            {
+                lastMoveDirection = movement.normalized;
+            }
+            dashCooldownRemaining = Mathf.Max(0f, dashCooldownRemaining - Time.deltaTime);
+            dashTimeRemaining = Mathf.Max(0f, dashTimeRemaining - Time.deltaTime);
+            var dashRequested = Input.GetKeyDown(KeyCode.Space) || RanchTouchInput.ConsumeDashPressed();
+            if (dashRequested && dashCooldownRemaining <= 0f)
+            {
+                if (movement.sqrMagnitude <= 0.001f)
+                {
+                    movement = lastMoveDirection.sqrMagnitude > 0.001f ? lastMoveDirection : transform.forward;
+                }
+                dashTimeRemaining = dashDuration;
+                dashCooldownRemaining = dashCooldown;
+                RanchFeedback.PlayDash();
+            }
+
+            var autoRun = RanchTouchInput.HasTouchInput && touchMove.magnitude > 0.82f;
+            var running = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift) || RanchTouchInput.SprintHeld || autoRun;
+            var dashing = dashTimeRemaining > 0f;
+            var speed = dashing ? dashSpeed : running ? runSpeed : walkSpeed;
 
             if (movement.sqrMagnitude > 0.001f)
             {
@@ -96,13 +126,15 @@ namespace YukazeRanch
             }
 
             controller.Move((movement * speed + verticalVelocity) * Time.deltaTime);
-            residentAnimator?.SetMotion(input.magnitude, running);
+            residentAnimator?.SetMotion(dashing ? 1f : input.magnitude, running || dashing);
+            hud?.SetDashCooldown(dashCooldownRemaining / Mathf.Max(0.01f, dashCooldown));
         }
 
         private void UpdateInteraction()
         {
             var game = RanchGameManager.Instance;
-            var nearest = RanchInteractable.FindClosest(transform.position, interactionRadius);
+            var assistedRadius = interactionRadius + (RanchTouchInput.HasTouchInput ? 0.55f : 0f);
+            var nearest = RanchInteractable.FindClosest(transform.position, assistedRadius, game);
             if (nearest != interactionTarget)
             {
                 interactionTarget = nearest;
@@ -120,6 +152,13 @@ namespace YukazeRanch
             if (canInteract && actionHeld)
             {
                 interactionProgress += Time.deltaTime;
+                var look = interactionTarget.transform.position - transform.position;
+                look.y = 0f;
+                if (look.sqrMagnitude > 0.01f)
+                {
+                    var targetRotation = Quaternion.LookRotation(look.normalized, Vector3.up);
+                    transform.rotation = Quaternion.Slerp(transform.rotation, targetRotation, turnSpeed * 1.35f * Time.deltaTime);
+                }
             }
             else
             {

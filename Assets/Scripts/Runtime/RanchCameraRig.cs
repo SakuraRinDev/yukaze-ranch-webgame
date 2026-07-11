@@ -9,10 +9,10 @@ namespace YukazeRanch
         [SerializeField] private float height = 2.35f;
         [SerializeField] private float yaw = 145f;
         [SerializeField] private float pitch = 24f;
-        [SerializeField] private float portraitDistanceMultiplier = 1.3f;
-        [SerializeField] private float portraitHeightOffset = 0.55f;
+        [SerializeField] private float portraitDistanceMultiplier = 1.42f;
+        [SerializeField] private float portraitHeightOffset = 0.68f;
         [SerializeField] private float landscapeFieldOfView = 56f;
-        [SerializeField] private float portraitFieldOfView = 66f;
+        [SerializeField] private float portraitFieldOfView = 68f;
 
         private Vector3 velocity;
         private Camera rigCamera;

@@ -83,7 +83,8 @@ namespace YukazeRanch.Editor
 
                 var gameObject = new GameObject("Ranch Game Manager");
                 var manager = gameObject.AddComponent<RanchGameManager>();
-                manager.Configure(hud, player, barnDoor, sun, 180f);
+                gameObject.AddComponent<RanchFeedback>();
+                manager.Configure(hud, player, barnDoor, sun, 150f);
 
                 Physics.SyncTransforms();
                 EditorSceneManager.MarkSceneDirty(scene);
@@ -529,6 +530,7 @@ namespace YukazeRanch.Editor
             var blueMarker = CreateGameMaterial("Water Marker", new Color(0.28f, 0.76f, 0.92f), true);
             var greenMarker = CreateGameMaterial("Cow Marker", new Color(0.48f, 0.82f, 0.42f), true);
             var homeMarker = CreateGameMaterial("Home Marker", new Color(1f, 0.86f, 0.55f), true);
+            var sunDropMaterial = CreateGameMaterial("Sun Drop", new Color(1f, 0.78f, 0.30f), true);
 
             var hayPositions = new[]
             {
@@ -545,6 +547,7 @@ namespace YukazeRanch.Editor
             CreatePumpChore(chores.transform, metalMaterial, waterMaterial, blueMarker);
             CreateCowChore(chores.transform, greenMarker);
             CreateDoorChore(chores.transform, homeMarker);
+            CreateBonusPickups(chores.transform, sunDropMaterial);
         }
 
         private static void CreateHayChore(
@@ -626,6 +629,40 @@ namespace YukazeRanch.Editor
             var marker = CreateMarker(root.transform, markerMaterial, 2.05f);
             var interactable = root.AddComponent<RanchInteractable>();
             interactable.Configure(RanchInteractionKind.Door, 7, 0.35f, marker, null, Array.Empty<Renderer>());
+        }
+
+        private static void CreateBonusPickups(Transform parent, Material material)
+        {
+            var positions = new[]
+            {
+                new Vector3(-5.9f, 0.65f, 4.7f),
+                new Vector3(2.7f, 0.72f, 4.9f),
+                new Vector3(7.8f, 0.70f, 1.4f),
+                new Vector3(6.9f, 0.76f, -5.5f),
+                new Vector3(-4.9f, 0.68f, -6.2f),
+                new Vector3(-7.7f, 0.72f, -1.1f)
+            };
+
+            for (var index = 0; index < positions.Length; index++)
+            {
+                var root = new GameObject($"Sun Drop {index + 1}");
+                root.transform.SetParent(parent, false);
+                root.transform.position = positions[index];
+                var visual = CreatePrimitive(
+                    PrimitiveType.Cube,
+                    "Sun Drop Glow",
+                    root.transform,
+                    new Vector3(0f, 0.55f, 0f),
+                    Vector3.one * 0.28f,
+                    material);
+                visual.transform.localRotation = Quaternion.Euler(35f, 45f, 35f);
+                var trigger = root.AddComponent<SphereCollider>();
+                trigger.isTrigger = true;
+                trigger.center = new Vector3(0f, 0.55f, 0f);
+                trigger.radius = 0.72f;
+                var pickup = root.AddComponent<RanchBonusPickup>();
+                pickup.Configure(index, visual.transform);
+            }
         }
 
         private static void CreateHomeTrigger(Transform parent)
@@ -741,6 +778,20 @@ namespace YukazeRanch.Editor
             CreateUiText(timerPanel.transform, "Label", "SUNSET", 12, FontStyle.Bold, TextAnchor.UpperCenter, new Vector2(0f, -10f), new Vector2(190f, 20f), new Color(0.82f, 0.66f, 0.38f));
             var timer = CreateUiText(timerPanel.transform, "Timer", "03:00", 30, FontStyle.Bold, TextAnchor.UpperCenter, new Vector2(0f, -31f), new Vector2(190f, 40f), ink);
 
+            var scorePanel = CreateUiPanel(canvasObject.transform, "Score Panel", new Vector2(-24f, -126f), new Vector2(220f, 94f), new Vector2(1f, 1f), new Color(0.055f, 0.085f, 0.075f, 0.82f));
+            var score = CreateUiText(scorePanel.transform, "Score", "SCORE  000000", 22, FontStyle.Bold, TextAnchor.UpperCenter, new Vector2(0f, -10f), new Vector2(194f, 30f), ink);
+            var flow = CreateUiText(scorePanel.transform, "Flow", "FLOW  READY", 16, FontStyle.Bold, TextAnchor.UpperCenter, new Vector2(0f, -43f), new Vector2(194f, 24f), new Color(0.74f, 0.80f, 0.73f));
+            var flowBack = CreateUiPanel(scorePanel.transform, "Flow Back", new Vector2(0f, 11f), new Vector2(184f, 5f), new Vector2(0.5f, 0f), new Color(1f, 1f, 1f, 0.12f));
+            var flowFillObject = CreateUiPanel(flowBack.transform, "Flow Fill", Vector2.zero, Vector2.zero, new Vector2(0.5f, 0.5f), line);
+            var flowFill = flowFillObject.GetComponent<Image>();
+            var flowFillRect = flowFillObject.GetComponent<RectTransform>();
+            flowFillRect.anchorMin = Vector2.zero;
+            flowFillRect.anchorMax = Vector2.one;
+            flowFillRect.offsetMin = Vector2.zero;
+            flowFillRect.offsetMax = Vector2.zero;
+            flowFill.type = Image.Type.Filled;
+            flowFill.fillMethod = Image.FillMethod.Horizontal;
+
             var promptPanel = CreateUiPanel(canvasObject.transform, "Prompt Panel", new Vector2(0f, 72f), new Vector2(620f, 86f), new Vector2(0.5f, 0f), panel);
             var prompt = CreateUiText(promptPanel.transform, "Prompt", string.Empty, 20, FontStyle.Bold, TextAnchor.MiddleCenter, new Vector2(0f, 8f), new Vector2(574f, 54f), ink);
             var progressBack = CreateUiPanel(promptPanel.transform, "Progress Back", new Vector2(0f, 9f), new Vector2(574f, 5f), new Vector2(0.5f, 0f), new Color(1f, 1f, 1f, 0.14f));
@@ -757,6 +808,31 @@ namespace YukazeRanch.Editor
             var messagePanel = CreateUiPanel(canvasObject.transform, "Message Panel", new Vector2(0f, -132f), new Vector2(720f, 58f), new Vector2(0.5f, 1f), new Color(0.055f, 0.085f, 0.075f, 0.80f));
             var message = CreateUiText(messagePanel.transform, "Message", string.Empty, 18, FontStyle.Normal, TextAnchor.MiddleCenter, Vector2.zero, new Vector2(680f, 48f), ink);
             var messageGroup = messagePanel.AddComponent<CanvasGroup>();
+
+            var objectivePanel = CreateUiPanel(canvasObject.transform, "Objective Indicator", Vector2.zero, new Vector2(286f, 58f), new Vector2(0.5f, 0.5f), new Color(0.035f, 0.065f, 0.055f, 0.82f));
+            var objectiveArrowText = CreateUiText(objectivePanel.transform, "Arrow", "▲", 24, FontStyle.Bold, TextAnchor.MiddleCenter, Vector2.zero, new Vector2(48f, 48f), new Color(1f, 0.78f, 0.36f));
+            var objectiveArrow = objectiveArrowText.rectTransform;
+            objectiveArrow.anchorMin = new Vector2(0f, 0.5f);
+            objectiveArrow.anchorMax = new Vector2(0f, 0.5f);
+            objectiveArrow.pivot = new Vector2(0.5f, 0.5f);
+            objectiveArrow.anchoredPosition = new Vector2(30f, 0f);
+            var objectiveLabel = CreateUiText(objectivePanel.transform, "Label", "次の仕事", 19, FontStyle.Bold, TextAnchor.MiddleLeft, Vector2.zero, Vector2.zero, ink);
+            var objectiveLabelRect = objectiveLabel.rectTransform;
+            objectiveLabelRect.anchorMin = Vector2.zero;
+            objectiveLabelRect.anchorMax = Vector2.one;
+            objectiveLabelRect.pivot = new Vector2(0.5f, 0.5f);
+            objectiveLabelRect.offsetMin = new Vector2(60f, 0f);
+            objectiveLabelRect.offsetMax = new Vector2(-12f, 0f);
+            objectivePanel.SetActive(false);
+
+            var reward = CreateUiText(canvasObject.transform, "Reward Pop", string.Empty, 28, FontStyle.Bold, TextAnchor.MiddleCenter, Vector2.zero, new Vector2(640f, 90f), new Color(1f, 0.86f, 0.49f));
+            var rewardRect = reward.rectTransform;
+            rewardRect.anchorMin = new Vector2(0.5f, 0.5f);
+            rewardRect.anchorMax = new Vector2(0.5f, 0.5f);
+            rewardRect.pivot = new Vector2(0.5f, 0.5f);
+            rewardRect.anchoredPosition = new Vector2(0f, 95f);
+            var rewardGroup = reward.gameObject.AddComponent<CanvasGroup>();
+            rewardGroup.alpha = 0f;
 
             var help = CreateUiText(canvasObject.transform, "Controls", "WASD 移動   SHIFT 走る   右ドラッグ 視点   E 調べる   R リトライ", 16, FontStyle.Normal, TextAnchor.LowerCenter, new Vector2(0f, 18f), new Vector2(900f, 34f), new Color(1f, 1f, 1f, 0.82f));
             var helpRect = help.GetComponent<RectTransform>();
@@ -775,13 +851,33 @@ namespace YukazeRanch.Editor
             var restartButton = CreateUiButton(result.transform, "Restart Button", "もう一度", new Vector2(0f, -110f), new Vector2(220f, 58f), line, ink);
             UnityEventTools.AddPersistentListener(restartButton.onClick, hud.RestartGame);
 
-            var touchRoot = CreateTouchControls(canvasObject.transform, ink);
-            hud.Configure(timer, checklist, promptPanel, prompt, progress, message, messageGroup, result, resultTitle, resultBody, touchRoot);
+            var touchRoot = CreateTouchControls(canvasObject.transform, ink, out var dashCooldownFill);
+            hud.Configure(
+                timer,
+                checklist,
+                promptPanel,
+                prompt,
+                progress,
+                message,
+                messageGroup,
+                result,
+                resultTitle,
+                resultBody,
+                touchRoot,
+                score,
+                flow,
+                flowFill,
+                objectivePanel.GetComponent<RectTransform>(),
+                objectiveArrow,
+                objectiveLabel,
+                reward,
+                rewardGroup,
+                dashCooldownFill);
             result.SetActive(false);
             return hud;
         }
 
-        private static GameObject CreateTouchControls(Transform parent, Color ink)
+        private static GameObject CreateTouchControls(Transform parent, Color ink, out Image dashCooldownFill)
         {
             var root = new GameObject("Touch Controls", typeof(RectTransform));
             root.transform.SetParent(parent, false);
@@ -812,13 +908,27 @@ namespace YukazeRanch.Editor
             var actionTouch = action.gameObject.AddComponent<RanchTouchAction>();
             actionTouch.Configure(false);
 
-            var sprint = CreateUiButton(root.transform, "Sprint", "走る", new Vector2(-188f, 54f), new Vector2(96f, 76f), new Color(0.16f, 0.32f, 0.27f, 0.74f), ink);
+            var sprint = CreateUiButton(root.transform, "Sprint", "ダッシュ", new Vector2(-188f, 54f), new Vector2(104f, 82f), new Color(0.16f, 0.32f, 0.27f, 0.80f), ink);
             var sprintRect = sprint.GetComponent<RectTransform>();
             sprintRect.anchorMin = new Vector2(1f, 0f);
             sprintRect.anchorMax = new Vector2(1f, 0f);
             sprintRect.pivot = new Vector2(1f, 0f);
             var sprintTouch = sprint.gameObject.AddComponent<RanchTouchAction>();
             sprintTouch.Configure(true);
+            var cooldownObject = CreateUiPanel(sprint.transform, "Cooldown", Vector2.zero, Vector2.zero, new Vector2(0.5f, 0.5f), new Color(0.02f, 0.035f, 0.03f, 0.68f));
+            var cooldownRect = cooldownObject.GetComponent<RectTransform>();
+            cooldownRect.anchorMin = Vector2.zero;
+            cooldownRect.anchorMax = Vector2.one;
+            cooldownRect.offsetMin = Vector2.zero;
+            cooldownRect.offsetMax = Vector2.zero;
+            cooldownRect.SetAsFirstSibling();
+            dashCooldownFill = cooldownObject.GetComponent<Image>();
+            dashCooldownFill.raycastTarget = false;
+            dashCooldownFill.type = Image.Type.Filled;
+            dashCooldownFill.fillMethod = Image.FillMethod.Radial360;
+            dashCooldownFill.fillOrigin = 2;
+            dashCooldownFill.fillClockwise = false;
+            cooldownObject.SetActive(false);
             return root;
         }
 
@@ -998,6 +1108,8 @@ namespace YukazeRanch.Editor
             checks.Add(UnityEngine.Object.FindFirstObjectByType<RanchGameManager>() != null ? "PASS game manager" : "FAIL game manager");
             checks.Add(UnityEngine.Object.FindFirstObjectByType<RanchHomeTrigger>() != null ? "PASS home trigger" : "FAIL home trigger");
             checks.Add(UnityEngine.Object.FindObjectsByType<RanchInteractable>(FindObjectsSortMode.None).Length == 7 ? "PASS seven interactables" : "FAIL interactable count");
+            checks.Add(UnityEngine.Object.FindObjectsByType<RanchBonusPickup>(FindObjectsSortMode.None).Length == 6 ? "PASS six sun drops" : "FAIL sun drop count");
+            checks.Add(UnityEngine.Object.FindFirstObjectByType<RanchFeedback>() != null ? "PASS game feedback" : "FAIL game feedback");
             checks.Add(Camera.main != null ? "PASS main camera" : "FAIL main camera");
             checks.Add(EditorBuildSettings.scenes.Any(scene => scene.enabled && scene.path == ScenePath) ? "PASS build scene" : "FAIL build scene");
             return checks;
