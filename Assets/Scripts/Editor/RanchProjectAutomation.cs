@@ -24,6 +24,8 @@ namespace YukazeRanch.Editor
         private const string DoorPath = "Assets/Art/YukazeBarnDoor.fbx";
         private const string MaterialDirectory = "Assets/Materials";
         private const string MobilePipelinePath = "Assets/Settings/Mobile_RPAsset.asset";
+        private const string DesktopPipelinePath = "Assets/Settings/PC_RPAsset.asset";
+        private const string GlobalPipelineSettingsPath = "Assets/Settings/UniversalRenderPipelineGlobalSettings.asset";
         private const string PostProcessProfilePath = "Assets/Settings/YukazeSunsetProfile.asset";
         private const string WebGlTemplate = "PROJECT:YukazeRanch";
         private const string UiFontPath = "Assets/Fonts/KosugiMaru-Regular.ttf";
@@ -415,36 +417,25 @@ namespace YukazeRanch.Editor
                 profile.name = "Yukaze Sunset Profile";
                 AssetDatabase.CreateAsset(profile, PostProcessProfilePath);
             }
+            profile.components.RemoveAll(component => component == null);
 
-            if (!profile.TryGet(out ColorAdjustments color))
-            {
-                color = profile.Add<ColorAdjustments>();
-            }
+            var color = GetOrAddVolumeComponent<ColorAdjustments>(profile);
             color.active = true;
             color.postExposure.Override(0.05f);
             color.contrast.Override(5f);
             color.colorFilter.Override(new Color(1f, 0.985f, 0.95f));
             color.saturation.Override(-10f);
 
-            if (!profile.TryGet(out WhiteBalance whiteBalance))
-            {
-                whiteBalance = profile.Add<WhiteBalance>();
-            }
+            var whiteBalance = GetOrAddVolumeComponent<WhiteBalance>(profile);
             whiteBalance.active = true;
             whiteBalance.temperature.Override(4f);
             whiteBalance.tint.Override(-2f);
 
-            if (!profile.TryGet(out Tonemapping tonemapping))
-            {
-                tonemapping = profile.Add<Tonemapping>();
-            }
+            var tonemapping = GetOrAddVolumeComponent<Tonemapping>(profile);
             tonemapping.active = true;
             tonemapping.mode.Override(TonemappingMode.Neutral);
 
-            if (!profile.TryGet(out Vignette vignette))
-            {
-                vignette = profile.Add<Vignette>();
-            }
+            var vignette = GetOrAddVolumeComponent<Vignette>(profile);
             vignette.active = true;
             vignette.color.Override(new Color(0.045f, 0.08f, 0.07f));
             vignette.center.Override(new Vector2(0.5f, 0.52f));
@@ -454,6 +445,19 @@ namespace YukazeRanch.Editor
 
             volume.sharedProfile = profile;
             EditorUtility.SetDirty(profile);
+        }
+
+        private static T GetOrAddVolumeComponent<T>(VolumeProfile profile) where T : VolumeComponent
+        {
+            if (profile.TryGet(out T component))
+            {
+                return component;
+            }
+
+            component = profile.Add<T>();
+            AssetDatabase.AddObjectToAsset(component, profile);
+            EditorUtility.SetDirty(component);
+            return component;
         }
 
         private static RanchDoorController CreateBarnDoor(Transform parent, IDictionary<Material, Material> materials)
@@ -920,6 +924,8 @@ namespace YukazeRanch.Editor
             var serializedAsset = new SerializedObject(pipelineAsset);
             var renderScale = serializedAsset.FindProperty("m_RenderScale");
             var upscalingFilter = serializedAsset.FindProperty("m_UpscalingFilter");
+            var defaultVolumeProfile = serializedAsset.FindProperty("m_VolumeProfile");
+            var sunsetProfile = AssetDatabase.LoadAssetAtPath<VolumeProfile>(PostProcessProfilePath);
             if (renderScale != null)
             {
                 renderScale.floatValue = 1f;
@@ -928,8 +934,56 @@ namespace YukazeRanch.Editor
             {
                 upscalingFilter.intValue = 1;
             }
+            if (defaultVolumeProfile != null && sunsetProfile != null)
+            {
+                defaultVolumeProfile.objectReferenceValue = sunsetProfile;
+            }
             serializedAsset.ApplyModifiedPropertiesWithoutUndo();
             EditorUtility.SetDirty(pipelineAsset);
+
+            AssignPipelineDefaultVolumeProfile(DesktopPipelinePath, sunsetProfile);
+            AssignGlobalDefaultVolumeProfile(sunsetProfile);
+        }
+
+        private static void AssignPipelineDefaultVolumeProfile(string assetPath, VolumeProfile profile)
+        {
+            var pipelineAsset = AssetDatabase.LoadMainAssetAtPath(assetPath);
+            if (pipelineAsset == null || profile == null)
+            {
+                return;
+            }
+
+            var serializedAsset = new SerializedObject(pipelineAsset);
+            var defaultVolumeProfile = serializedAsset.FindProperty("m_VolumeProfile");
+            if (defaultVolumeProfile == null)
+            {
+                return;
+            }
+
+            defaultVolumeProfile.objectReferenceValue = profile;
+            serializedAsset.ApplyModifiedPropertiesWithoutUndo();
+            EditorUtility.SetDirty(pipelineAsset);
+        }
+
+        private static void AssignGlobalDefaultVolumeProfile(VolumeProfile profile)
+        {
+            var globalSettings = AssetDatabase.LoadMainAssetAtPath(GlobalPipelineSettingsPath);
+            if (globalSettings == null || profile == null)
+            {
+                return;
+            }
+
+            var serializedSettings = new SerializedObject(globalSettings);
+            var iterator = serializedSettings.GetIterator();
+            while (iterator.Next(true))
+            {
+                if (iterator.name == "m_VolumeProfile" && iterator.propertyType == SerializedPropertyType.ObjectReference)
+                {
+                    iterator.objectReferenceValue = profile;
+                }
+            }
+            serializedSettings.ApplyModifiedPropertiesWithoutUndo();
+            EditorUtility.SetDirty(globalSettings);
         }
 
         private static List<string> CollectValidationChecks()
