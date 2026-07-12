@@ -1,30 +1,30 @@
-# Yukaze Ranch: Before Sunset
+# Kazeakari Ranch
 
-Blenderで制作したローポリ牧場をUnity 6へ取り込み、短編WebGLゲームとして再構成したプロジェクトです。
+Blenderで制作したローポリ牧場をUnity 6へ取り込み、指で描く風によって羊と灯りを導く短編WebGLゲームとして再構成したプロジェクトです。
 
-![Desktop gameplay](Screenshots/desktop-final.png)
+![Desktop gameplay](Screenshots/windlit-desktop-final.png)
 
 モバイルでは縦画面用HUDとタッチ操作に切り替わります。
 
-![Mobile gameplay](Screenshots/mobile-final.png)
+![Mobile gameplay](Screenshots/windlit-mobile-final-drag.png)
 
 ## Game Loop
 
-日暮れまでの3分間に、牧場の仕事を終えて小屋へ帰ります。
+日暮れまでに6つの灯りをつなぎ、6匹の羊を谷の門まで導きます。
 
-- 3つの干し草を集めて牛のムギに与える
-- 壊れた牧場の柵を直す
-- 風車ポンプで水桶を満たす
-- 小屋の扉を開け、実際に室内へ入る
+- 画面をなぞり、地面に風の道を描く
+- 風の精霊が通った灯りが順に点灯する
+- 風を受けた羊が描いた道に沿って進む
+- 右下の風ボタンで、次の目的地までワンタップ誘導する
+- 短い間隔で成功をつなぎ、`WIND`コンボとスコアを伸ばす
 
 ## Controls
 
 - `WASD`: 移動
-- `Shift`: 走る
-- 右マウスドラッグ: カメラ
-- `E`: 調べる、長押しで作業
+- 画面ドラッグ: 風の道を描く
+- `Space`: 次の灯り・門へ風をひと吹き
 - `R`: リトライ
-- モバイル: 画面上の移動パッド、アクション、走るボタン
+- モバイル: 左の移動パッド、画面ドラッグ、右の風ボタン
 
 ## Unity MCP Build
 

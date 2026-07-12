@@ -3,8 +3,8 @@
   --ink: #f8f0d8;
   --field: #18241d;
   --field-deep: #0b120e;
-  --sun: #f5b956;
-  --sky: #7097a6;
+  --sun: #ffd07a;
+  --sky: #719eae;
   --wood: #6f3823;
 }
 
@@ -48,7 +48,7 @@ body {
   display: grid;
   place-content: center;
   justify-items: center;
-  background: linear-gradient(180deg, #7199a9 0 52%, #273d2d 52% 100%);
+  background: linear-gradient(180deg, #3b6683 0%, #7fa9b2 45%, #ee9a79 57%, #2d4634 58%, #203427 100%);
   transition: opacity 420ms ease;
 }
 

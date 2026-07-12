@@ -35,8 +35,15 @@ namespace YukazeRanch
 
         public static RanchInteractable FindClosest(Vector3 position, float radius)
         {
+            return FindClosest(position, radius, null);
+        }
+
+        public static RanchInteractable FindClosest(Vector3 position, float radius, RanchGameManager game)
+        {
             RanchInteractable closest = null;
+            RanchInteractable blockedClosest = null;
             var bestDistance = radius * radius;
+            var blockedDistance = bestDistance;
             foreach (var candidate in Registry)
             {
                 if (candidate == null || candidate.completed || !candidate.isActiveAndEnabled)
@@ -45,6 +52,15 @@ namespace YukazeRanch
                 }
 
                 var distance = (candidate.transform.position - position).sqrMagnitude;
+                if (game != null && !candidate.CanInteract(game))
+                {
+                    if (distance < blockedDistance)
+                    {
+                        blockedDistance = distance;
+                        blockedClosest = candidate;
+                    }
+                    continue;
+                }
                 if (distance >= bestDistance)
                 {
                     continue;
@@ -52,6 +68,27 @@ namespace YukazeRanch
 
                 bestDistance = distance;
                 closest = candidate;
+            }
+            return closest != null ? closest : blockedClosest;
+        }
+
+        public static RanchInteractable FindRecommended(RanchGameManager game, Vector3 position)
+        {
+            RanchInteractable closest = null;
+            var bestDistance = float.MaxValue;
+            foreach (var candidate in Registry)
+            {
+                if (candidate == null || candidate.completed || !candidate.isActiveAndEnabled || !candidate.CanInteract(game))
+                {
+                    continue;
+                }
+
+                var distance = (candidate.transform.position - position).sqrMagnitude;
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    closest = candidate;
+                }
             }
             return closest;
         }
@@ -144,6 +181,20 @@ namespace YukazeRanch
                     => "残りの仕事を終えてから帰ろう",
                 RanchInteractionKind.Door => "小屋の扉を開ける",
                 _ => string.Empty
+            };
+        }
+
+        public string GetObjectiveLabel(RanchGameManager game)
+        {
+            return kind switch
+            {
+                RanchInteractionKind.Hay => "干し草を回収",
+                RanchInteractionKind.Fence => "柵を修理",
+                RanchInteractionKind.Pump => "水桶を満たす",
+                RanchInteractionKind.Cow when game != null && game.HayCollected < game.HayRequired => "干し草を集める",
+                RanchInteractionKind.Cow => "ムギに餌やり",
+                RanchInteractionKind.Door => "小屋の扉へ",
+                _ => "次の仕事"
             };
         }
 
