@@ -144,4 +144,32 @@ namespace YukazeRanch
             RanchTouchInput.AddLookDelta(eventData.delta);
         }
     }
+
+    public sealed class RanchWindTouchSurface : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler
+    {
+        public void OnPointerDown(PointerEventData eventData)
+        {
+            RanchWindSystem.Instance?.BeginStroke(eventData.position);
+        }
+
+        public void OnDrag(PointerEventData eventData)
+        {
+            RanchWindSystem.Instance?.ContinueStroke(eventData.position);
+        }
+
+        public void OnPointerUp(PointerEventData eventData)
+        {
+            RanchWindSystem.Instance?.ContinueStroke(eventData.position);
+            RanchWindSystem.Instance?.EndStroke();
+        }
+    }
+
+    public sealed class RanchWindPulseButton : MonoBehaviour, IPointerClickHandler
+    {
+        public void OnPointerClick(PointerEventData eventData)
+        {
+            RanchTouchInput.MarkTouch();
+            RanchWindSystem.Instance?.PulseTowardObjective();
+        }
+    }
 }

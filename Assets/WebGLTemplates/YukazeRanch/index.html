@@ -10,7 +10,7 @@
   </head>
   <body>
     <main class="game-shell">
-      <canvas id="unity-canvas" width="{{{ WIDTH }}}" height="{{{ HEIGHT }}}" tabindex="-1" aria-label="Yukaze Ranch game"></canvas>
+      <canvas id="unity-canvas" width="{{{ WIDTH }}}" height="{{{ HEIGHT }}}" tabindex="-1" aria-label="Kazeakari Ranch game"></canvas>
 
       <section id="unity-loading" class="loading" aria-live="polite">
         <div class="loading__scene" aria-hidden="true">
@@ -18,15 +18,15 @@
           <span class="loading__barn"></span>
           <span class="loading__field"></span>
         </div>
-        <p class="loading__eyebrow">BEFORE SUNSET</p>
-        <h1>YUKAZE RANCH</h1>
-        <p id="unity-loading-label" class="loading__label">牧場を準備しています</p>
+        <p class="loading__eyebrow">FOLLOW THE WIND</p>
+        <h1>KAZEAKARI RANCH</h1>
+        <p id="unity-loading-label" class="loading__label">風を集めています</p>
         <div class="loading__track"><span id="unity-progress"></span></div>
         <p id="unity-progress-label" class="loading__percent">0%</p>
       </section>
 
       <button id="fullscreen" class="fullscreen" type="button" title="フルスクリーン" aria-label="フルスクリーン">&#x26F6;</button>
-      <div id="unity-warning" class="warning" role="status"></div>
+      <div id="unity-warning" class="warning" role="status" hidden></div>
     </main>
 
     <script>
@@ -70,8 +70,8 @@
           const percent = Math.round(value * 100);
           progressBar.style.width = `${percent}%`;
           progressLabel.textContent = `${percent}%`;
-          if (percent > 78) loadingLabel.textContent = "牛たちを牧草地へ呼んでいます";
-          else if (percent > 42) loadingLabel.textContent = "小屋に灯りをつけています";
+          if (percent > 78) loadingLabel.textContent = "羊たちを呼んでいます";
+          else if (percent > 42) loadingLabel.textContent = "灯りの道をつないでいます";
         }).then(instance => {
           loading.classList.add("loading--done");
           setTimeout(() => loading.remove(), 520);

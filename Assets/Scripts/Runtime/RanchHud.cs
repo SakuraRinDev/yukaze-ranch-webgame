@@ -99,7 +99,7 @@ namespace YukazeRanch
             }
             if (touchControls != null)
             {
-                touchMode = Application.isMobilePlatform || (Input.touchSupported && Screen.width < 900);
+                touchMode = Application.isMobilePlatform || Input.touchSupported || Screen.width < 900;
                 touchControls.SetActive(touchMode);
                 var dashLabelTransform = touchControls.transform.Find("Sprint/Label");
                 dashLabel = dashLabelTransform != null ? dashLabelTransform.GetComponent<Text>() : null;
@@ -148,11 +148,11 @@ namespace YukazeRanch
                 return;
             }
 
-            SetRect(checklistText != null ? checklistText.transform.parent as RectTransform : null, new Vector2(18f, -18f), new Vector2(410f, 250f));
-            SetRect(timerText != null ? timerText.transform.parent as RectTransform : null, new Vector2(-18f, -92f), new Vector2(180f, 76f));
-            SetRect(scoreText != null ? scoreText.transform.parent as RectTransform : null, new Vector2(-18f, -184f), new Vector2(180f, 92f));
-            SetRect(promptPanel != null ? promptPanel.GetComponent<RectTransform>() : null, new Vector2(0f, 245f), new Vector2(600f, 88f));
-            SetRect(messageText != null ? messageText.transform.parent as RectTransform : null, new Vector2(0f, -285f), new Vector2(620f, 70f));
+            SetRect(checklistText != null ? checklistText.transform.parent as RectTransform : null, new Vector2(18f, -18f), new Vector2(430f, 106f));
+            SetRect(timerText != null ? timerText.transform.parent as RectTransform : null, new Vector2(-18f, -72f), new Vector2(176f, 76f));
+            SetRect(scoreText != null ? scoreText.transform.parent as RectTransform : null, new Vector2(-18f, -162f), new Vector2(176f, 78f));
+            SetRect(promptPanel != null ? promptPanel.GetComponent<RectTransform>() : null, new Vector2(0f, 228f), new Vector2(560f, 78f));
+            SetRect(messageText != null ? messageText.transform.parent as RectTransform : null, new Vector2(0f, -232f), new Vector2(600f, 64f));
         }
 
         private static void SetRect(RectTransform rect, Vector2 position, Vector2 size)
@@ -219,6 +219,47 @@ namespace YukazeRanch
             {
                 flowProgress.fillAmount = Mathf.Clamp01(flowNormalized);
             }
+        }
+
+        public void SetWindlitStatus(
+            int sheep,
+            int sheepTotal,
+            int lanterns,
+            int lanternTotal,
+            int score,
+            int flow,
+            float flowNormalized)
+        {
+            if (checklistText != null)
+            {
+                checklistText.text = $"ひつじ  {sheep}/{sheepTotal}     灯り  {lanterns}/{lanternTotal}";
+            }
+            if (scoreText != null)
+            {
+                scoreText.text = $"SCORE  {score:000000}";
+            }
+            if (flowText != null)
+            {
+                flowText.text = flow > 0 ? $"WIND  x{flow}" : "WIND  READY";
+                flowText.color = flow > 0
+                    ? new Color(1f, 0.80f, 0.40f)
+                    : new Color(0.68f, 0.86f, 0.78f);
+            }
+            if (flowProgress != null)
+            {
+                flowProgress.color = flow > 0
+                    ? new Color(1f, 0.76f, 0.34f, 0.92f)
+                    : new Color(0.38f, 0.92f, 0.74f, 0.9f);
+            }
+        }
+
+        public void SetWindCharge(float normalized)
+        {
+            if (flowProgress == null)
+            {
+                return;
+            }
+            flowProgress.fillAmount = Mathf.Clamp01(normalized);
         }
 
         public void SetDashCooldown(float normalizedRemaining)
@@ -371,6 +412,28 @@ namespace YukazeRanch
                 $"SCORE  {(game != null ? game.Score : 0):N0}\nまだ仕事が残っている。夕光とダッシュを使い、道順を変えよう。");
         }
 
+        public void ShowWindlitWin(
+            int score,
+            float secondsRemaining,
+            string grade,
+            int bestScore,
+            int bestFlow,
+            int strokes,
+            bool newBest)
+        {
+            var bestLabel = newBest ? "NEW BEST" : $"BEST {bestScore:N0}";
+            ShowResult(
+                $"RANK {grade}  風灯りの夜",
+                $"SCORE  {score:N0}   {bestLabel}\n残り {Mathf.CeilToInt(secondsRemaining)}秒   WIND x{bestFlow}   風 {strokes}回\n\n灯りと羊が帰り、牧場に夜が来た。");
+        }
+
+        public void ShowWindlitFail(int lanterns, int lanternTotal, int sheep, int sheepTotal)
+        {
+            ShowResult(
+                "日が暮れた",
+                $"SCORE  {(game != null ? game.Score : 0):N0}\n灯り {lanterns}/{lanternTotal}   ひつじ {sheep}/{sheepTotal}\n\n短くなぞり、風を何度もつなごう。");
+        }
+
         public void RestartGame()
         {
             game?.Restart();
@@ -380,6 +443,11 @@ namespace YukazeRanch
         {
             HidePrompt();
             HideObjective();
+            if (touchControls != null)
+            {
+                touchControls.SetActive(false);
+            }
+            SetStatusPanelsVisible(false);
             if (resultPanel != null)
             {
                 resultPanel.SetActive(true);
@@ -391,6 +459,26 @@ namespace YukazeRanch
             if (resultBody != null)
             {
                 resultBody.text = body;
+            }
+        }
+
+        private void SetStatusPanelsVisible(bool visible)
+        {
+            if (checklistText != null && checklistText.transform.parent != null)
+            {
+                checklistText.transform.parent.gameObject.SetActive(visible);
+            }
+            if (timerText != null && timerText.transform.parent != null)
+            {
+                timerText.transform.parent.gameObject.SetActive(visible);
+            }
+            if (scoreText != null && scoreText.transform.parent != null)
+            {
+                scoreText.transform.parent.gameObject.SetActive(visible);
+            }
+            if (messageText != null && messageText.transform.parent != null)
+            {
+                messageText.transform.parent.gameObject.SetActive(visible);
             }
         }
 

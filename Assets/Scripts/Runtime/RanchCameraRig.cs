@@ -9,10 +9,10 @@ namespace YukazeRanch
         [SerializeField] private float height = 2.35f;
         [SerializeField] private float yaw = 145f;
         [SerializeField] private float pitch = 24f;
-        [SerializeField] private float portraitDistanceMultiplier = 1.42f;
-        [SerializeField] private float portraitHeightOffset = 0.68f;
+        [SerializeField] private float portraitDistanceMultiplier = 1.72f;
+        [SerializeField] private float portraitHeightOffset = 1.08f;
         [SerializeField] private float landscapeFieldOfView = 56f;
-        [SerializeField] private float portraitFieldOfView = 68f;
+        [SerializeField] private float portraitFieldOfView = 72f;
 
         private Vector3 velocity;
         private Camera rigCamera;
@@ -53,7 +53,7 @@ namespace YukazeRanch
 
             yaw += pointerDelta.x;
             pitch = Mathf.Clamp(pitch - pointerDelta.y, 10f, 42f);
-            distance = Mathf.Clamp(distance - Input.mouseScrollDelta.y * 0.55f, 4.8f, 10f);
+            distance = Mathf.Clamp(distance - Input.mouseScrollDelta.y * 0.55f, 4.8f, 12f);
 
             var portrait = Screen.height > Screen.width;
             var framingDistance = distance * (portrait ? portraitDistanceMultiplier : 1f);
